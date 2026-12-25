@@ -1,16 +1,14 @@
-# Player-menu experiment (0.4.69-dev)
+# Player-menu experiment (0.4.70-dev)
 
-Development-only. Keep the original mirror button and all playback/memory behavior. The test action changes only in-process test state, not mirror settings. No source is published to the stable repository.
+Development-only. Existing mirror button and playback/memory behavior are unchanged.
+The test action changes only process-local test state, separately for regular videos and Shorts.
 
-## Test insertion
-- Start in Shorts (the plain native menu is more likely to have an existing callback signature).
-- Two-finger long press on the playback screen BEFORE opening the menu to arm factory tracing for 25 seconds.
-- Open the Shorts menu. Wait for animation, then two-finger long press to capture native structure.
-- Three-finger long press on the screen while the menu is open. If the exact menu and supported native handler signature are recognized, one experimental action "YTMirror 测试" with "关闭" or "开启" is appended. A medium haptic tick indicates the native action array accepted it.
-- Tap the new row, note whether the menu dismisses. Reopen the menu and three-finger long press again: the test state should have changed. No automatic insertion occurs on reopening.
-- Repeat in a normal video, ideally in the same fullscreen orientation as the previous probe. Do not expect insertion in More or unrelated menus. If recognized shape, API signature or callback cannot be verified, the test silently skips and logs the reason.
+1. Open a normal video and tap its gear button normally. The native test action "YTMirror 测试" should appear at the end with a state label. Tap it, observe dismissal, then reopen the gear menu and confirm its state changes. Test the More and quality submenus: the test action must not appear there.
+2. Open Shorts and its menu normally. Test the same behavior. No three-finger gesture is needed.
+3. For targeted factory data, dismiss menus and two-finger long press on the playback screen, then open gear > More within 25 seconds. Double-finger holds on the first-level menu and More also capture visible hierarchy.
+4. Toggle a harmless existing switch, reopen and capture again. Restore original option. If a test action is missing, duplicate, does not dismiss or causes a crash, report that too.
+5. Exit menus, open YouTube Settings > Mirror Memory, double-tap search box with two fingers to export the TXT.
 
-## Factory trace
-In a normal video, dismiss menus. Two-finger long press on playback, then immediately open the gear menu > More. Two-finger long press on More, then toggle a harmless existing switch. Reopen and capture its changed state; restore original host setting. Under 25-second manual trace, the probe records selected native renderer-to-action factory call names, model classes and supported callback signatures, never calls a host callback or logs arbitrary titles, URLs or player identifiers. A two-finger capture does not add a test action.
+The test uses the observed detailed actionsForRenderers factory to append an action after native actions are generated, before presentation. It requires a single-use native gear-button action signal or known Shorts menu markers plus a visible reel controller. Exact action counts are not required. If scope or native ABI does not match, it returns the original actions intact. The test row is appended rather than positioned for final release. No actual native switch is created yet.
 
-Export combined TXT via YouTube Settings > Mirror Memory, double-tap search box with two fingers. Original two-finger capture limit: 12 snapshots; factory trace max 65 calls per capture; touch/action trace remains bounded. If test fails/does not appear, export the log anyway.
+Targeted inspection is armed manually; it logs factory calls, schema field names/types, elementData class/byte length (no raw bytes), selected state fields, and menu layout. No raw protobuf or user video data is exported. Minimal bounded test-event diagnostics are recorded on menu generation and clicking the test action. No timer, polling, or periodic scan is added.

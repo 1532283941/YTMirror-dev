@@ -1,8 +1,10 @@
-// Development-only. All mutation is explicitly requested with a three-finger hold.
+// Development-only. Test row is appended during native menu generation.
 // The test row never reads or modifies mirror memory or playback sessions.
 static char MirrorMenuTestAttachedKey;
+static __weak UIView *MirrorMenuTestGearSender;
+static CFAbsoluteTime MirrorMenuTestGearUntil;
+static NSUInteger MirrorMenuTestEvents;
 static BOOL MirrorMenuTestRegularState, MirrorMenuTestShortsState;
-static NSUInteger MirrorMenuTestHandlerKind;
 
 static BOOL MirrorMenuTestMethodMatches(Method method,char result,const char *arguments) {
     if(!method || method_getNumberOfArguments(method)!=strlen(arguments)+2) return NO;
@@ -69,22 +71,6 @@ static NSUInteger MirrorMenuTestInspectHandler(id handler) {
     MirrorMenuProbeAppend([NSString stringWithFormat:@"NATIVE HANDLER supported signature=%s",encoding]);
     return count; // 1: no explicit arguments; 2: one object argument.
 }
-static NSUInteger MirrorMenuTestFindHandlerKind(NSArray *actions) {
-    NSUInteger kind=0;
-    for(id action in actions) {
-        if(![MirrorMenuProbeClass(action) isEqualToString:@"YTActionSheetAction"]) continue;
-        id handler=MirrorMenuTestRead(action,"_handler");
-        NSUInteger found=MirrorMenuTestInspectHandler(handler);
-        if(handler && !found) {MirrorMenuProbeAppend(@"TEST skipped: native handler ABI not supported");return 0;}
-        if(found && kind && kind!=found) {
-            MirrorMenuProbeAppend(@"TEST skipped: native action handler signatures conflict");
-            return 0;
-        }
-        if(found) kind=found;
-    }
-    if(kind) MirrorMenuTestHandlerKind=kind;
-    return kind?:MirrorMenuTestHandlerKind;
-}
 static BOOL MirrorMenuTestHasAncestor(UIView *view,NSString *className) {
     Class cls=NSClassFromString(className);
     if(!cls) return NO;
@@ -106,117 +92,125 @@ static NSArray<UIViewController *> *MirrorMenuTestControllers(UIWindow *window) 
     }
     return result;
 }
-static id MirrorMenuTestSheetForDialog(NSArray<UIViewController *> *controllers,UIView *dialog) {
-    for(UIViewController *vc in controllers) {
-        id sheet=nil;
-        NSString *name=MirrorMenuProbeClass(vc);
-        if([name isEqualToString:@"YTBottomSheetController"]) sheet=MirrorMenuTestRead(vc,"_presentingSheetController");
-        else if([name isEqualToString:@"YTActionSheetDialogViewController"] && MirrorMenuTestRead(vc,"_actionSheetView")==dialog)
-            sheet=MirrorMenuTestRead(vc,"_delegate");
-        if(![MirrorMenuProbeClass(sheet) isEqualToString:@"YTDefaultSheetController"]) continue;
-        id actionsController=MirrorMenuTestRead(sheet,"_actionsController");
-        if(MirrorMenuTestRead(actionsController,"_actionSheetView")==dialog) return sheet;
-    }
-    return nil;
+// Minimal event diagnostics for the experiment itself; detailed inspection remains opt-in.
+static void MirrorMenuTestEvent(NSString *line) {
+    if(MirrorMenuTestEvents++<80) MirrorMenuProbeAppend(line);
 }
-// Only the exact two previously observed player menu shapes. No injection into other menus.
-// The More submenu has seven actions in the tested version and is deliberately excluded.
-static NSUInteger MirrorMenuTestClassify(id sheet,NSArray *actions,NSArray<UIViewController *> *controllers) {
-    id source=MirrorMenuTestRead(sheet,"_sourceView");
-    if(![source isKindOfClass:UIView.class]) return 0;
-    NSUInteger elements=0,ordinary=0,shortsMarkers=0;
-    for(id action in actions) {
-        if(![MirrorMenuProbeClass(action) isEqualToString:@"YTActionSheetAction"]) return 0;
-        id button=MirrorMenuTestRead(action,"_button");
-        NSString *name=MirrorMenuProbeClass(button);
-        if([name isEqualToString:@"YTMenuItemElementsMDCButton"]) elements++;
-        if([name isEqualToString:@"YTMenuItemMDCButton"]) ordinary++;
-        if([button isKindOfClass:UIView.class]) {
-            NSString *label=MirrorMenuProbeKnownLabel(button);
-            if([@[@"说明",@"清屏",@"Description",@"Clear display"] containsObject:label]) shortsMarkers++;
-        }
+static BOOL MirrorMenuTestIsOurAction(id action) {
+    if(!action) return NO;
+    if(objc_getAssociatedObject(action,&MirrorMenuTestAttachedKey)) return YES;
+    if(![MirrorMenuProbeClass(action) isEqualToString:@"YTActionSheetAction"]) return NO;
+    id identifier=MirrorMenuTestRead(action,"_accessibilityIdentifier");
+    return [identifier isKindOfClass:NSString.class] && [identifier isEqualToString:@"YTMirror.LocalMenuTest"];
+}
+static BOOL MirrorMenuTestVisibleReel(UIWindow *window) {
+    for(UIViewController *vc in MirrorMenuTestControllers(window)) {
+        if(vc.viewIfLoaded.window==window &&
+           [@[@"YTAppReelWatchRootViewController",@"YTReelWatchRootViewController"] containsObject:MirrorMenuProbeClass(vc)]) return YES;
     }
-    MirrorMenuProbeAppend([NSString stringWithFormat:@"TEST scope source=%@ count=%lu elements=%lu ordinary=%lu shortsMarkers=%lu",
-        MirrorMenuProbeClass(source),(unsigned long)actions.count,(unsigned long)elements,(unsigned long)ordinary,(unsigned long)shortsMarkers]);
-    if(actions.count==6 && elements==6 && [MirrorMenuProbeClass(source) isEqualToString:@"YTQTMButton"] &&
-        MirrorMenuTestHasAncestor(source,@"YTMainAppControlsOverlayView")) return 1;
-    BOOL reel=NO;
-    for(UIViewController *vc in controllers) {
-        if(vc.viewIfLoaded.window && [@[@"YTAppReelWatchRootViewController",@"YTReelWatchRootViewController"] containsObject:MirrorMenuProbeClass(vc)]) {reel=YES;break;}
-    }
-    if(reel && actions.count==9 && ordinary>=6 && shortsMarkers>=2 &&
-        [MirrorMenuProbeClass(source) isEqualToString:@"_ASDisplayView"]) return 2;
-    return 0;
+    return NO;
 }
 static void MirrorMenuTestToggle(NSUInteger kind) {
     BOOL *state=kind==1?&MirrorMenuTestRegularState:&MirrorMenuTestShortsState;
     *state=!*state;
-    MirrorMenuProbeAppend([NSString stringWithFormat:@"TEST callback mode=%@ state=%d",kind==1?@"normal":@"shorts",*state]);
+    MirrorMenuTestEvent([NSString stringWithFormat:@"TEST callback mode=%@ state=%d",kind==1?@"normal":@"shorts",*state]);
 }
-static BOOL MirrorMenuTestInsert(UIWindow *window) {
-    if(!NSThread.isMainThread || !window) return NO;
-    MirrorMenuProbeAppend(@"===== MANUAL TEST INSERT =====");
-    UIView *dialog=MirrorMenuProbeFindDialog(window);
-    if(!dialog || ![MirrorMenuProbeClass(dialog) isEqualToString:@"YTMinimumWidthDialogView"]) {
-        MirrorMenuProbeAppend(@"TEST skipped: expected visible dialog unavailable");
-        return NO;
-    }
-    NSArray *controllers=MirrorMenuTestControllers(window);
-    id sheet=MirrorMenuTestSheetForDialog(controllers,dialog);
-    if(!sheet) {MirrorMenuProbeAppend(@"TEST skipped: exact default sheet unavailable");return NO;}
-    if(objc_getAssociatedObject(sheet,&MirrorMenuTestAttachedKey)) {
-        MirrorMenuProbeAppend(@"TEST already inserted in this sheet");
-        return NO;
-    }
-    SEL presentedSel=NSSelectorFromString(@"isSheetPresented");
-    if(!MirrorMenuTestMethodMatches(class_getInstanceMethod([sheet class],presentedSel),'B',"") ||
-       !((BOOL(*)(id,SEL))objc_msgSend)(sheet,presentedSel)) {
-        MirrorMenuProbeAppend(@"TEST skipped: sheet not fully presented");
-        return NO;
-    }
-    id list=MirrorMenuTestGet(sheet,@"actions");
-    if(![list isKindOfClass:NSArray.class]) {MirrorMenuProbeAppend(@"TEST skipped: actions getter unavailable");return NO;}
-    NSArray *actions=[list copy];
-    NSUInteger kind=MirrorMenuTestClassify(sheet,actions,controllers);
-    if(!kind) {MirrorMenuProbeAppend(@"TEST skipped: menu fingerprint not recognized");return NO;}
-    NSUInteger handlerKind=MirrorMenuTestFindHandlerKind(actions);
-    if(!handlerKind) {MirrorMenuProbeAppend(@"TEST skipped: no supported native handler signature observed yet");return NO;}
+static id MirrorMenuTestMakeAction(NSUInteger kind) {
     Class actionClass=NSClassFromString(@"YTActionSheetAction");
     SEL factory=NSSelectorFromString(@"actionWithTitle:currentValue:iconImage:accessibilityIdentifier:handler:");
-    SEL add=NSSelectorFromString(@"addAction:");
-    SEL relayout=NSSelectorFromString(@"relayoutActionSheet");
     SEL dismiss=NSSelectorFromString(@"setShouldDismissOnAction:");
     if(!MirrorMenuTestMethodMatches(class_getClassMethod(actionClass,factory),'@',"@@@@@") ||
-       !MirrorMenuTestMethodMatches(class_getInstanceMethod([sheet class],add),'v',"@") ||
-       !MirrorMenuTestMethodMatches(class_getInstanceMethod([sheet class],relayout),'v',"") ||
        !MirrorMenuTestMethodMatches(class_getInstanceMethod(actionClass,dismiss),'v',"B")) {
-        MirrorMenuProbeAppend(@"TEST skipped: factory/sheet ABI mismatch");
-        return NO;
+        MirrorMenuTestEvent(@"TEST skipped: action factory ABI mismatch");
+        return nil;
     }
     BOOL state=kind==1?MirrorMenuTestRegularState:MirrorMenuTestShortsState;
-    id callback=nil;
-    if(handlerKind==1) callback=[^{MirrorMenuTestToggle(kind);} copy];
-    else if(handlerKind==2) callback=[^(__unused id argument){MirrorMenuTestToggle(kind);} copy];
-    if(!callback) return NO;
-    // This intentionally uses a stock SF Symbol solely for the experimental row.
+    // The native presenter was observed passing a YTActionSheetAction object to handlers.
+    // Accept that argument; only our independent dev state changes.
+    void (^callback)(id)=[^(__unused id action){MirrorMenuTestToggle(kind);} copy];
     UIImage *icon=[UIImage systemImageNamed:@"checkmark.circle"];
     id action=((id(*)(id,SEL,id,id,id,id,id))objc_msgSend)(actionClass,factory,
         @"YTMirror 测试",state?@"开启":@"关闭",icon,@"YTMirror.LocalMenuTest",callback);
-    if(![action isKindOfClass:actionClass]) {MirrorMenuProbeAppend(@"TEST factory returned no valid action");return NO;}
+    if(![action isKindOfClass:actionClass]) {
+        MirrorMenuTestEvent(@"TEST factory did not return a native action");
+        return nil;
+    }
+    id nativeHandler=MirrorMenuTestRead(action,"_handler");
+    if(!nativeHandler || ![MirrorMenuProbeClass(nativeHandler) containsString:@"Block"]) {
+        MirrorMenuTestEvent(@"TEST factory did not retain a handler");
+        return nil;
+    }
     ((void(*)(id,SEL,BOOL))objc_msgSend)(action,dismiss,YES);
-    // Append, rather than reordering existing native rows. Do not insert a second item in the same sheet.
-    objc_setAssociatedObject(sheet,&MirrorMenuTestAttachedKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    ((void(*)(id,SEL,id))objc_msgSend)(sheet,add,action);
-    ((void(*)(id,SEL))objc_msgSend)(sheet,relayout);
-    id updated=MirrorMenuTestGet(sheet,@"actions");
-    id button=MirrorMenuTestRead(action,"_button");
-    BOOL contains=[updated isKindOfClass:NSArray.class] && [updated containsObject:action];
-    BOOL attached=[button isKindOfClass:UIView.class] && [(UIView *)button isDescendantOfView:dialog];
-    MirrorMenuProbeAppend([NSString stringWithFormat:@"TEST result mode=%@ before=%lu after=%lu contains=%d button=%@ attached=%d state=%d",
-        kind==1?@"normal":@"shorts",(unsigned long)actions.count,(unsigned long)([updated isKindOfClass:NSArray.class]?[updated count]:0),
-        contains,MirrorMenuProbeClass(button),attached,state]);
-    return contains;
+    objc_setAssociatedObject(action,&MirrorMenuTestAttachedKey,@(kind),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return action;
 }
+// Only invoked after the host builds its original action array. The gear tap is a
+// single-use provenance signal, not a timer or a video-state check.
+static id MirrorMenuTestMaybeAppend(id source,id responder,id original) {
+    if(!NSThread.isMainThread || ![original isKindOfClass:NSArray.class]) return original;
+    NSString *responderName=MirrorMenuProbeClass(responder);
+    BOOL normalResponder=[responderName isEqualToString:@"YTMainAppVideoPlayerOverlayViewController"];
+    BOOL shortsResponder=[responderName isEqualToString:@"YTELMView"];
+    if(!normalResponder && !shortsResponder) return original;
+    UIView *gear=nil;
+    if(normalResponder) {
+        gear=MirrorMenuTestGearSender;
+        BOOL pending=gear && CFAbsoluteTimeGetCurrent()<=MirrorMenuTestGearUntil;
+        if(!pending) return original;
+        // Consume immediately, even if an unexpected action shape causes an early return.
+        MirrorMenuTestGearSender=nil;MirrorMenuTestGearUntil=0;
+    }
+    NSArray *actions=original;
+    if(!actions.count || actions.count>32) return original;
+    for(id action in actions) if(MirrorMenuTestIsOurAction(action)) return original;
+    UIView *sourceView=[source isKindOfClass:UIView.class]?source:nil;
+    NSUInteger kind=0,elements=0,ordinary=0,markers=0;
+    for(id action in actions) {
+        if(![MirrorMenuProbeClass(action) isEqualToString:@"YTActionSheetAction"]) return original;
+        id button=MirrorMenuTestRead(action,"_button");
+        NSString *name=MirrorMenuProbeClass(button);
+        if([name isEqualToString:@"YTMenuItemElementsMDCButton"]) elements++;
+        if([name isEqualToString:@"YTMenuItemMDCButton"]) ordinary++;
+        if(shortsResponder && [button isKindOfClass:UIView.class]) {
+            NSString *label=MirrorMenuProbeKnownLabel(button);
+            if([@[@"说明",@"清屏",@"Description",@"Clear display"] containsObject:label]) markers++;
+        }
+    }
+    if(normalResponder) {
+        BOOL sourceMatches=sourceView && sourceView==gear &&
+            MirrorMenuTestHasAncestor(gear,@"YTMainAppControlsOverlayView");
+        MirrorMenuTestEvent([NSString stringWithFormat:@"TEST scope normal source=%@ sourceMatches=%d originalCount=%lu elements=%lu",
+            MirrorMenuProbeClass(source),sourceMatches,(unsigned long)actions.count,(unsigned long)elements]);
+        if(sourceMatches && elements==actions.count && elements>=3) kind=1;
+    } else {
+        BOOL sourceMatches=sourceView && sourceView.window &&
+            [@[@"_ASDisplayView",@"YTELMView"] containsObject:MirrorMenuProbeClass(sourceView)];
+        // Require the two previously verified Shorts-menu rows, plus the visible reel root.
+        // Action count is diagnostic only, not an identity constraint.
+        if(markers>=2 && ordinary>=2 && sourceMatches && MirrorMenuTestVisibleReel(sourceView.window)) kind=2;
+        if(markers || (MirrorMenuProbeUntil>CFAbsoluteTimeGetCurrent() && sourceMatches))
+            MirrorMenuTestEvent([NSString stringWithFormat:@"TEST scope shorts source=%@ originalCount=%lu ordinary=%lu markers=%lu matched=%d",
+                MirrorMenuProbeClass(source),(unsigned long)actions.count,(unsigned long)ordinary,(unsigned long)markers,kind==2]);
+    }
+    if(!kind) return original;
+    id action=MirrorMenuTestMakeAction(kind);
+    if(!action) return original;
+    NSMutableArray *updated=[actions mutableCopy];
+    // Preserve the original sequence; this test row is appended, not a final position decision.
+    [updated addObject:action];
+    MirrorMenuTestEvent([NSString stringWithFormat:@"TEST appended mode=%@ before=%lu after=%lu button=%@ state=%d",
+        kind==1?@"normal":@"shorts",(unsigned long)actions.count,(unsigned long)updated.count,
+        MirrorMenuProbeClass(MirrorMenuTestRead(action,"_button")),kind==1?MirrorMenuTestRegularState:MirrorMenuTestShortsState]);
+    return updated;
+}
+static id MirrorMenuTestSafelyAppend(id source,id responder,id original) {
+    @try { return MirrorMenuTestMaybeAppend(source,responder,original); }
+    @catch(__unused NSException *error) {
+        MirrorMenuTestEvent(@"TEST append interrupted; returning original native actions");
+        return original;
+    }
+}
+#include "NativePlayerMenuModels.inc"
 static BOOL MirrorMenuTestTraceActive(void) {
     return NSThread.isMainThread && MirrorMenuProbeArmedWindow &&
         MirrorMenuProbeUntil>CFAbsoluteTimeGetCurrent() && MirrorMenuProbeFactoryCalls<65;
@@ -225,10 +219,19 @@ static void MirrorMenuTestTraceResult(SEL selector,id renderer,id entry,id respo
     if(!MirrorMenuTestTraceActive()) return;
     MirrorMenuProbeFactoryCalls++;
     @try {
-        MirrorMenuProbeAppend([NSString stringWithFormat:@"FACTORY %@ renderer=%@ entry=%@ responder=%@ result=%@",
-            NSStringFromSelector(selector),MirrorMenuProbeClass(renderer),MirrorMenuProbeClass(entry),
+        MirrorMenuProbeAppend([NSString stringWithFormat:@"FACTORY %@ renderer=%@ #%p entry=%@ responder=%@ result=%@",
+            NSStringFromSelector(selector),MirrorMenuProbeClass(renderer),(__bridge void *)renderer,MirrorMenuProbeClass(entry),
             MirrorMenuProbeClass(responder),MirrorMenuProbeClass(result)]);
         if([renderer isKindOfClass:NSArray.class]) {
+            if([result isKindOfClass:NSArray.class]) {
+                MirrorMenuProbeAppend([NSString stringWithFormat:@"  FACTORY array renderers=%lu actions=%lu",(unsigned long)[renderer count],(unsigned long)[result count]]);
+                NSUInteger index=0;
+                for(id item in (NSArray *)result) {
+                    if(index>=16) break;
+                    id button=MirrorMenuTestRead(item,"_button");
+                    MirrorMenuProbeAppend([NSString stringWithFormat:@"    action[%lu] %@ button=%@ #%p",(unsigned long)index++,MirrorMenuProbeClass(item),MirrorMenuProbeClass(button),(__bridge void *)button]);
+                }
+            }
             NSUInteger n=0;
             for(id item in (NSArray *)renderer) {
                 if(n++>=16) break;
@@ -238,16 +241,31 @@ static void MirrorMenuTestTraceResult(SEL selector,id renderer,id entry,id respo
         } else if(renderer) {
             MirrorMenuProbeDescribeClass([renderer class]);
             MirrorMenuProbeDescribeObject(renderer,0);
+            MirrorMenuTestDescribeRenderer(renderer);
         }
         if([MirrorMenuProbeClass(result) isEqualToString:@"YTActionSheetAction"]) {
             id button=MirrorMenuTestRead(result,"_button");
-            MirrorMenuProbeAppend([NSString stringWithFormat:@"  FACTORY button=%@",MirrorMenuProbeClass(button)]);
-            NSUInteger kind=MirrorMenuTestInspectHandler(MirrorMenuTestRead(result,"_handler"));
-            if(kind) MirrorMenuTestHandlerKind=kind;
+            MirrorMenuProbeAppend([NSString stringWithFormat:@"  FACTORY button=%@ #%p",MirrorMenuProbeClass(button),(__bridge void *)button]);
+            MirrorMenuTestInspectHandler(MirrorMenuTestRead(result,"_handler"));
         }
     } @catch(__unused NSException *error) {MirrorMenuProbeAppend(@"Factory inspection interrupted");}
 }
 static void MirrorMenuTestInstallFactoryTrace(void) {
+    Class overlay=NSClassFromString(@"YTMainAppControlsOverlayView");
+    SEL gearSel=NSSelectorFromString(@"didPressOverflow:");
+    Method gearMethod=class_getInstanceMethod(overlay,gearSel);
+    if(MirrorMenuTestMethodMatches(gearMethod,'v',"@")) {
+        IMP original=method_getImplementation(gearMethod);
+        IMP hook=imp_implementationWithBlock(^(id self,id sender){
+            if(NSThread.isMainThread && [sender isKindOfClass:UIView.class] &&
+               [MirrorMenuProbeClass(sender) isEqualToString:@"YTQTMButton"]) {
+                MirrorMenuTestGearSender=sender;MirrorMenuTestGearUntil=CFAbsoluteTimeGetCurrent()+2.0;
+            }
+            ((void(*)(id,SEL,id))original)(self,gearSel,sender);
+        });
+        InstallHook(overlay,gearSel,gearMethod,hook);
+        MirrorMenuTestEvent(@"TEST gear provenance hook installed");
+    } else MirrorMenuTestEvent(@"TEST gear provenance hook unavailable");
     Class menu=NSClassFromString(@"YTMenuController");
     for(NSString *name in @[@"menuItemWithElementRenderer:entry:firstResponder:",
         @"toggleMenuItemWithServiceItemRenderer:entry:firstResponder:",
@@ -281,10 +299,11 @@ static void MirrorMenuTestInstallFactoryTrace(void) {
         IMP hook=imp_implementationWithBlock(^id(id self,id renderers,id view,id entry,BOOL logItems,id responder){
             id result=((id(*)(id,SEL,id,id,id,BOOL,id))original)(self,detailedSel,renderers,view,entry,logItems,responder);
             MirrorMenuTestTraceResult(detailedSel,renderers,entry,responder,result);
-            return result;
+            return MirrorMenuTestSafelyAppend(view,responder,result);
         });
         InstallHook(menu,detailedSel,detailedMethod,hook);
-    }
+        MirrorMenuTestEvent(@"TEST action-array hook installed");
+    } else MirrorMenuTestEvent(@"TEST action-array hook unavailable");
     SEL navigationSel=NSSelectorFromString(@"menuItemWithNavigationItemRenderer:fromView:entry:firstResponder:");
     Method navigationMethod=class_getInstanceMethod(menu,navigationSel);
     if(MirrorMenuTestMethodMatches(navigationMethod,'@',"@@@@")) {
@@ -295,6 +314,16 @@ static void MirrorMenuTestInstallFactoryTrace(void) {
             return result;
         });
         InstallHook(menu,navigationSel,navigationMethod,hook);
+    }
+    SEL logSel=NSSelectorFromString(@"logActionSheetAction:shouldLogItemOverride:withEventType:onFirstResponder:");
+    Method logMethod=class_getInstanceMethod(menu,logSel);
+    if(MirrorMenuTestMethodMatches(logMethod,'v',"@Bi@")) {
+        IMP original=method_getImplementation(logMethod);
+        IMP hook=imp_implementationWithBlock(^(id self,id item,BOOL override,int eventType,id responder){
+            if(MirrorMenuTestIsOurAction(item)) return;
+            ((void(*)(id,SEL,id,BOOL,int,id))original)(self,logSel,item,override,eventType,responder);
+        });
+        InstallHook(menu,logSel,logMethod,hook);
     }
     Class action=NSClassFromString(@"YTActionSheetAction");
     SEL sel=NSSelectorFromString(@"actionWithElementRenderer:firstResponder:hasInkSplash:sourceEntry:");

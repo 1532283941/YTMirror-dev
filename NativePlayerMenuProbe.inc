@@ -1,6 +1,6 @@
 #include <string.h>
 #include <stddef.h>
-// Development-only, manually requested menu test and bounded inspection. No playback changes.
+// Development-only, automatic local test row with bounded, manually armed inspection.
 static NSMutableString *MirrorMenuProbeLog;
 static NSMutableSet<NSString *> *MirrorMenuProbeClasses;
 static NSMutableSet<NSString *> *MirrorMenuProbeObjects;
@@ -8,7 +8,7 @@ static CFAbsoluteTime MirrorMenuProbeUntil;
 static __weak UIWindow *MirrorMenuProbeArmedWindow;
 static NSUInteger MirrorMenuProbeActions, MirrorMenuProbeFactoryCalls;
 static NSUInteger MirrorMenuProbeSnapshots, MirrorMenuProbeTouches;
-static char MirrorMenuProbeWindowKey, MirrorMenuProbeExportKey, MirrorMenuTestGestureKey;
+static char MirrorMenuProbeWindowKey, MirrorMenuProbeExportKey;
 static const NSUInteger MirrorMenuProbeLimit = 1200000;
 
 static NSString *MirrorMenuProbeClass(id object) {
@@ -16,7 +16,7 @@ static NSString *MirrorMenuProbeClass(id object) {
 }
 static void MirrorMenuProbeAppend(NSString *line) {
     if (!MirrorMenuProbeLog) MirrorMenuProbeLog = [NSMutableString stringWithString:
-        [NSString stringWithFormat:@"YTMirror 0.4.69-dev | %@ | iOS %@\n",
+        [NSString stringWithFormat:@"YTMirror 0.4.70-dev | %@ | iOS %@\n",
             [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion]];
     if (MirrorMenuProbeLog.length + line.length + 128 > MirrorMenuProbeLimit) {
         static BOOL truncated;
@@ -204,7 +204,7 @@ static NSString *MirrorMenuProbeKnownLabel(UIView *view) {
     static NSSet<NSString *> *allowed;
     if(!allowed) allowed=[NSSet setWithArray:@[@"画质",@"播放速度",@"字幕",@"锁定屏幕",@"更多",
         @"循环播放视频",@"氛围模式",@"稳定音量",@"休眠定时器",@"帮助和反馈",@"说明",@"清屏",
-        @"不感兴趣",@"不推荐此频道",@"举报",@"发送反馈",@"Quality",@"Playback speed",
+        @"不感兴趣",@"不推荐此频道",@"举报",@"发送反馈",@"YTMirror 测试",@"Quality",@"Playback speed",
         @"Captions",@"Lock screen",@"More",@"Loop video",@"Ambient mode",@"Stable volume",
         @"Sleep timer",@"Help & feedback",@"Description",@"Clear display",@"Not interested",
         @"Don't recommend channel",@"Report",@"Send feedback"]];
@@ -257,6 +257,7 @@ static NSUInteger MirrorMenuProbeViewTree(UIWindow *window,UIView *dialog) {
     MirrorMenuProbeAppend([NSString stringWithFormat:@"VIEW NODES %lu examined=%lu (limit %lu)",(unsigned long)visited,(unsigned long)examined,(unsigned long)limit]);
     return visited;
 }
+static void MirrorMenuTestDescribeTargetSchemas(void);
 static void MirrorMenuProbeSnapshot(UIWindow *window) {
     if (!window || MirrorMenuProbeSnapshots>=12) return;
     MirrorMenuProbeSnapshots++;
@@ -272,6 +273,7 @@ static void MirrorMenuProbeSnapshot(UIWindow *window) {
         if(cls) MirrorMenuProbeDescribeClass(cls);
         else if(MirrorMenuProbeSnapshots==1) MirrorMenuProbeAppend([NSString stringWithFormat:@"CLASS absent %@",name]);
     }
+    MirrorMenuTestDescribeTargetSchemas();
     UIWindow *captureWindow=window;
     UIView *dialog=MirrorMenuProbeFindDialog(window);
     if(!dialog) {
@@ -319,7 +321,6 @@ static void MirrorMenuProbeObserveTouch(UIEvent *event) {
 @interface YTMirrorMenuProbeGesture : NSObject <UIGestureRecognizerDelegate>
 - (void)capture:(UILongPressGestureRecognizer *)gesture;
 - (void)exportLog:(UITapGestureRecognizer *)gesture;
-- (void)testItem:(UILongPressGestureRecognizer *)gesture;
 @end
 @implementation YTMirrorMenuProbeGesture
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
@@ -333,15 +334,6 @@ static void MirrorMenuProbeObserveTouch(UIEvent *event) {
         UIImpactFeedbackGenerator *feedback=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
         [feedback impactOccurred];
     } @catch (__unused NSException *error) { MirrorMenuProbeAppend(@"Snapshot interrupted"); }
-}
-- (void)testItem:(UILongPressGestureRecognizer *)gesture {
-    if(gesture.state!=UIGestureRecognizerStateBegan) return;
-    @try {
-        if(MirrorMenuTestInsert((UIWindow *)gesture.view)) {
-            UIImpactFeedbackGenerator *feedback=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-            [feedback impactOccurred];
-        }
-    } @catch(__unused NSException *error) {MirrorMenuProbeAppend(@"TEST insertion interrupted; reopen menu");}
 }
 - (void)exportLog:(UITapGestureRecognizer *)gesture {
     if (gesture.state!=UIGestureRecognizerStateRecognized) return;
@@ -376,12 +368,6 @@ static void MirrorMenuProbeAttachWindow(UIWindow *window) {
     gesture.delegate=target;
     [window addGestureRecognizer:gesture];
     objc_setAssociatedObject(window,&MirrorMenuProbeWindowKey,gesture,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    UILongPressGestureRecognizer *test=[[UILongPressGestureRecognizer alloc] initWithTarget:target action:@selector(testItem:)];
-    test.minimumPressDuration=0.8;test.numberOfTouchesRequired=3;
-    test.cancelsTouchesInView=YES;test.delaysTouchesBegan=NO;test.delaysTouchesEnded=NO;
-    test.delegate=target;
-    [window addGestureRecognizer:test];
-    objc_setAssociatedObject(window,&MirrorMenuTestGestureKey,test,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 static void MirrorMenuProbeAttachExport(UIView *box) {
     if (!box || objc_getAssociatedObject(box,&MirrorMenuProbeExportKey))return;

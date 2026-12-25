@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.70-dev
+
+- Append a local test action while the verified native menu action array is generated. Single-use gear provenance and Shorts row markers replace fixed counts. Remove manual three-finger insertion. Add opt-in protobuf schema and elementData structural inspection. Existing playback and memory logic unchanged.
+
 ## 0.4.69-dev
 
 - Manually request a native test action in the two previously observed player menus. Test state is local and independent of real mirror state. Trace renderer-to-action factories with explicit arming. No native switch insertion yet.
