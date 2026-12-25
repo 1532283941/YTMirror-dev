@@ -1,35 +1,16 @@
-// Read-only Elements route diagnostics; only while manually capturing existing menus.
+// Focus on observed Elements classes and relevant model types.
 static void MirrorMenuElementRouteInventory(void) {
     static BOOL done;if(done)return;done=YES;
     @try{
-        for(NSString *name in @[@"ABCSwitch",@"LOTAnimatedControl",@"YTIMenuItemSupportedRenderers",
-             @"YTIToggleMenuServiceItemRenderer",@"YTIMenuToggleServiceItemRenderer",@"YTIToggleButtonViewModel",
-             @"YTSettingsPickerViewMenuViewModelBuilder",@"ELMPBOverflowMenuItemState",@"ELMPBAnimatedSwitchState"]){
+        for(NSString *name in @[@"ELMElement",@"ELMComponent",@"ELMView",@"YTELMView",
+          @"ELMAnimatedVectorNode",@"ELMAnimatedVectorViewObjC",@"ELMAnimatedVectorViewBase",
+          @"ELMAnimatedVectorViewFactoryObjC",@"LOTAnimationView",@"YTELMContextImpl",
+          @"YTIMenuItemSupportedRenderers",@"YTIElementRenderer",@"ELMPBAnimatedSwitchState",
+          @"ELMPBOverflowMenuItemState",@"ELMPBToggleButtonModel"]){
             Class c=NSClassFromString(name);
-            if(!c){MirrorMenuProbeAppend([NSString stringWithFormat:@"ROUTE candidate absent %@",name]);continue;}
+            if(!c){MirrorMenuProbeAppend([@"ROUTE absent " stringByAppendingString:name]);continue;}
             MirrorMenuProbeDescribeClass(c);
             if([name hasPrefix:@"YTI"] || [name hasPrefix:@"ELMPB"])MirrorMenuTestDescribeSchema(c);
-        }
-        // Candidate names and signatures only; do not call unobserved factories.
-        unsigned count=0;Class *classes=objc_copyClassList(&count);
-        NSMutableArray<NSString *> *names=[NSMutableArray array];
-        for(unsigned i=0;i<count;i++){
-            NSString *name=NSStringFromClass(classes[i]),*n=name.lowercaseString;
-            if(!MirrorMenuProbeHostClass(classes[i]))continue;
-            BOOL menu=[n containsString:@"menu"] || [n containsString:@"actionsheet"] || [n containsString:@"listoption"];
-            BOOL elm=[n hasPrefix:@"elm"] || [n hasPrefix:@"ytelm"];
-            BOOL toggle=[n containsString:@"toggle"] || [n containsString:@"switch"];
-            if((menu && toggle) || (elm && (toggle || [n containsString:@"animatedvector"] || [n containsString:@"materializ"]))) [names addObject:name];
-        }
-        free(classes);
-        [names sortUsingSelector:@selector(compare:)];
-        MirrorMenuProbeAppend([NSString stringWithFormat:@"ROUTE candidates=%lu",(unsigned long)names.count]);
-        NSUInteger seen=0;
-        for(NSString *n in names){
-            if(seen++>=32)break;
-            Class c=NSClassFromString(n);MirrorMenuProbeAppend([NSString stringWithFormat:@"  ROUTE candidate %@",n]);
-            MirrorMenuProbeDescribeClass(c);
-            if([n hasPrefix:@"ELMPB"] || [n hasPrefix:@"YTI"])MirrorMenuTestDescribeSchema(c);
         }
     }@catch(__unused NSException *e){MirrorMenuProbeAppend(@"ROUTE inventory interrupted");}
 }

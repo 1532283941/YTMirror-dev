@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.75-probe
+
+- Replace the independent host-switch and detached renderer candidates with a single UIKit UISwitch test. Keep the original control row, independent per-player test state, and native menu dispatch. Focus manually armed diagnostics on the player overflow menu builder/controller/helper, root menu presentation and Elements model/view route. No real mirror or memory changes.
+
 ## 0.4.74-probe
 
 - Retain direct switch event provenance until the asynchronous native menu callback consumes it, preventing the second state toggle. Add title-only Form tap forwarding while leaving actual switch touch handling intact. Audit detached renderer button targets and controls, isolate its interactions, and wrap it in a new local-only native action; no original service handler or endpoint is executed. Existing default colors and real mirror/memory logic unchanged.
