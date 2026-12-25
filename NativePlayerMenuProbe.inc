@@ -1,14 +1,14 @@
 #include <string.h>
 #include <stddef.h>
-// Development-only, opt-in menu inspection. No menu injection or playback changes.
+// Development-only, manually requested menu test and bounded inspection. No playback changes.
 static NSMutableString *MirrorMenuProbeLog;
 static NSMutableSet<NSString *> *MirrorMenuProbeClasses;
 static NSMutableSet<NSString *> *MirrorMenuProbeObjects;
 static CFAbsoluteTime MirrorMenuProbeUntil;
 static __weak UIWindow *MirrorMenuProbeArmedWindow;
-static NSUInteger MirrorMenuProbeActions;
+static NSUInteger MirrorMenuProbeActions, MirrorMenuProbeFactoryCalls;
 static NSUInteger MirrorMenuProbeSnapshots, MirrorMenuProbeTouches;
-static char MirrorMenuProbeWindowKey, MirrorMenuProbeExportKey;
+static char MirrorMenuProbeWindowKey, MirrorMenuProbeExportKey, MirrorMenuTestGestureKey;
 static const NSUInteger MirrorMenuProbeLimit = 1200000;
 
 static NSString *MirrorMenuProbeClass(id object) {
@@ -16,7 +16,7 @@ static NSString *MirrorMenuProbeClass(id object) {
 }
 static void MirrorMenuProbeAppend(NSString *line) {
     if (!MirrorMenuProbeLog) MirrorMenuProbeLog = [NSMutableString stringWithString:
-        [NSString stringWithFormat:@"YTMirror 0.4.68-probe | %@ | iOS %@\n",
+        [NSString stringWithFormat:@"YTMirror 0.4.69-dev | %@ | iOS %@\n",
             [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion]];
     if (MirrorMenuProbeLog.length + line.length + 128 > MirrorMenuProbeLimit) {
         static BOOL truncated;
@@ -266,7 +266,8 @@ static void MirrorMenuProbeSnapshot(UIWindow *window) {
     for(NSString *name in @[@"YTActionSheetAction",@"YTDefaultSheetController",@"YTBottomSheetController",
         @"YTElementsDefaultSheetController",@"YTMenuController",@"YTActionSheetDialogViewController",
         @"YTMinimumWidthDialogView",@"GOODialogView",@"GOODialogViewAction",@"YTMenuItemElementsMDCButton",
-        @"YTMenuItemMDCButton",@"ELMView",@"ELMPBShowActionSheetCommand",@"ELMAnimatedVectorViewObjC"]) {
+        @"YTMenuItemMDCButton",@"ELMView",@"ELMPBShowActionSheetCommand",@"ELMAnimatedVectorViewObjC",
+        @"ELMPBAnimatedSwitchState",@"ELMPBToggleButtonModel",@"YTIElementRenderer",@"YTIMenuServiceItemRenderer"]) {
         Class cls=NSClassFromString(name);
         if(cls) MirrorMenuProbeDescribeClass(cls);
         else if(MirrorMenuProbeSnapshots==1) MirrorMenuProbeAppend([NSString stringWithFormat:@"CLASS absent %@",name]);
@@ -283,13 +284,18 @@ static void MirrorMenuProbeSnapshot(UIWindow *window) {
     MirrorMenuProbeAppend([NSString stringWithFormat:@"DIALOG %@ #%p window=%@ subviews=%lu",
         MirrorMenuProbeClass(dialog),(__bridge void *)dialog,MirrorMenuProbeClass(captureWindow),
         (unsigned long)captureWindow.subviews.count]);
+    if(!dialog) {
+        MirrorMenuProbeAppend(@"No dialog yet: factory trace armed for the next menu");
+        MirrorMenuProbeTouches=0;MirrorMenuProbeActions=0;MirrorMenuProbeFactoryCalls=0;MirrorMenuProbeArmedWindow=window;MirrorMenuProbeUntil=CFAbsoluteTimeGetCurrent()+25;
+        return;
+    }
     @try { MirrorMenuProbeController(captureWindow.rootViewController,0); }
     @catch (__unused NSException *error) { MirrorMenuProbeAppend(@"Controller inspection interrupted"); }
     // Always attempt the visible tree even if a specific private model was unavailable.
     @try { MirrorMenuProbeViewTree(captureWindow,dialog); }
     @catch (__unused NSException *error) { MirrorMenuProbeAppend(@"View tree inspection interrupted"); }
     MirrorMenuProbeInventory();
-    MirrorMenuProbeTouches=0; MirrorMenuProbeActions=0; MirrorMenuProbeArmedWindow=captureWindow; MirrorMenuProbeUntil=CFAbsoluteTimeGetCurrent()+25;
+    MirrorMenuProbeTouches=0; MirrorMenuProbeActions=0; MirrorMenuProbeFactoryCalls=0; MirrorMenuProbeArmedWindow=captureWindow; MirrorMenuProbeUntil=CFAbsoluteTimeGetCurrent()+25;
 }
 static BOOL MirrorMenuProbeArmed(void) {
     return MirrorMenuProbeUntil>CFAbsoluteTimeGetCurrent() && MirrorMenuProbeTouches<5;
@@ -309,9 +315,11 @@ static void MirrorMenuProbeObserveTouch(UIEvent *event) {
         if (MirrorMenuProbeFocusedClass(view.class)) MirrorMenuProbeDescribeObject(view,0);
     }
 }
+#include "NativePlayerMenuTest.inc"
 @interface YTMirrorMenuProbeGesture : NSObject <UIGestureRecognizerDelegate>
 - (void)capture:(UILongPressGestureRecognizer *)gesture;
 - (void)exportLog:(UITapGestureRecognizer *)gesture;
+- (void)testItem:(UILongPressGestureRecognizer *)gesture;
 @end
 @implementation YTMirrorMenuProbeGesture
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
@@ -325,6 +333,15 @@ static void MirrorMenuProbeObserveTouch(UIEvent *event) {
         UIImpactFeedbackGenerator *feedback=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
         [feedback impactOccurred];
     } @catch (__unused NSException *error) { MirrorMenuProbeAppend(@"Snapshot interrupted"); }
+}
+- (void)testItem:(UILongPressGestureRecognizer *)gesture {
+    if(gesture.state!=UIGestureRecognizerStateBegan) return;
+    @try {
+        if(MirrorMenuTestInsert((UIWindow *)gesture.view)) {
+            UIImpactFeedbackGenerator *feedback=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+            [feedback impactOccurred];
+        }
+    } @catch(__unused NSException *error) {MirrorMenuProbeAppend(@"TEST insertion interrupted; reopen menu");}
 }
 - (void)exportLog:(UITapGestureRecognizer *)gesture {
     if (gesture.state!=UIGestureRecognizerStateRecognized) return;
@@ -359,6 +376,12 @@ static void MirrorMenuProbeAttachWindow(UIWindow *window) {
     gesture.delegate=target;
     [window addGestureRecognizer:gesture];
     objc_setAssociatedObject(window,&MirrorMenuProbeWindowKey,gesture,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UILongPressGestureRecognizer *test=[[UILongPressGestureRecognizer alloc] initWithTarget:target action:@selector(testItem:)];
+    test.minimumPressDuration=0.8;test.numberOfTouchesRequired=3;
+    test.cancelsTouchesInView=YES;test.delaysTouchesBegan=NO;test.delaysTouchesEnded=NO;
+    test.delegate=target;
+    [window addGestureRecognizer:test];
+    objc_setAssociatedObject(window,&MirrorMenuTestGestureKey,test,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 static void MirrorMenuProbeAttachExport(UIView *box) {
     if (!box || objc_getAssociatedObject(box,&MirrorMenuProbeExportKey))return;
@@ -381,6 +404,7 @@ static void MirrorMenuProbeInstall(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue
         usingBlock:^(__unused NSNotification *note){MirrorMenuProbeAttachExistingWindows();}];
     MirrorMenuProbeAttachExistingWindows();
+    MirrorMenuTestInstallFactoryTrace();
 
     // Forward all host actions exactly as before. Only the manually armed window is traced.
     SEL sendEvent=@selector(sendEvent:);

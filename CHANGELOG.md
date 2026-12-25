@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.69-dev
+
+- Manually request a native test action in the two previously observed player menus. Test state is local and independent of real mirror state. Trace renderer-to-action factories with explicit arming. No native switch insertion yet.
+
 ## 0.4.68-probe
 
 - Fix window-root traversal; focus capture on the visible dialog, inspect action arrays and linked models, record known menu labels and declared boolean state. No UI insertion or playback changes.

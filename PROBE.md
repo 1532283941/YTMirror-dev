@@ -1,12 +1,16 @@
-# Player-menu inspection (0.4.68-probe)
+# Player-menu experiment (0.4.69-dev)
 
-Development-only build; do not distribute as a stable release. No test switches are inserted yet.
+Development-only. Keep the original mirror button and all playback/memory behavior. The test action changes only in-process test state, not mirror settings. No source is published to the stable repository.
 
-1. Open a normal video. Open its gear menu, wait until animation ends, then touch and hold two fingers on the menu for about one second. A haptic tick indicates capture.
-2. Tap More within 25 seconds. Capture its menu.
-3. Tap Loop video once, observe whether the menu closes. If it closes, reopen gear > More. Capture the opposite state, then restore the original value.
-4. Optionally repeat with Ambient mode, but one switch is sufficient.
-5. Open Shorts and its More menu; capture the main menu. Select a non-destructive entry such as Quality; capture its submenu.
-6. Exit playback menus, enter YouTube Settings > Mirror Memory, then double-tap its search box with two fingers to export the combined TXT. Send the TXT and note whether Loop video closed the menu.
+## Test insertion
+- Start in Shorts (the plain native menu is more likely to have an existing callback signature).
+- Two-finger long press on the playback screen BEFORE opening the menu to arm factory tracing for 25 seconds.
+- Open the Shorts menu. Wait for animation, then two-finger long press to capture native structure.
+- Three-finger long press on the screen while the menu is open. If the exact menu and supported native handler signature are recognized, one experimental action "YTMirror 测试" with "关闭" or "开启" is appended. A medium haptic tick indicates the native action array accepted it.
+- Tap the new row, note whether the menu dismisses. Reopen the menu and three-finger long press again: the test state should have changed. No automatic insertion occurs on reopening.
+- Repeat in a normal video, ideally in the same fullscreen orientation as the previous probe. Do not expect insertion in More or unrelated menus. If recognized shape, API signature or callback cannot be verified, the test silently skips and logs the reason.
 
-Captures inspect the visible dialog tree, native button/control states, known menu labels only, action-model arrays and linked objects, method/ivar signatures, declared boolean state, and bounded touch/action dispatch. No private method invocation, no intentional collection of video titles, URLs or video identifiers, no UI changes. The probe is limited to 12 manual snapshots, a 25-second trace after each snapshot (up to five touches and 60 dispatched actions), and 1,200,000 log characters. Restart YouTube to clear the session. Existing mirror button and memory functionality remain intact.
+## Factory trace
+In a normal video, dismiss menus. Two-finger long press on playback, then immediately open the gear menu > More. Two-finger long press on More, then toggle a harmless existing switch. Reopen and capture its changed state; restore original host setting. Under 25-second manual trace, the probe records selected native renderer-to-action factory call names, model classes and supported callback signatures, never calls a host callback or logs arbitrary titles, URLs or player identifiers. A two-finger capture does not add a test action.
+
+Export combined TXT via YouTube Settings > Mirror Memory, double-tap search box with two fingers. Original two-finger capture limit: 12 snapshots; factory trace max 65 calls per capture; touch/action trace remains bounded. If test fails/does not appear, export the log anyway.
