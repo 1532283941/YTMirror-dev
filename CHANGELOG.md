@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.73-probe
+
+- Add opt-in menu attachment tests for ABCSwitch, YTFormSwitchField, YTAutonavSwitch and a local endpoint-free toggle renderer. One candidate per menu, original test row retained. Use existing native row host and default switch colors. Renderer action is only inserted if factory result, local handler replacement and safety checks succeed. No mirror or saved memory changes.
+
 ## 0.4.72-probe
 
 - Add isolated opt-in switch lab, individually loading ABCSwitch, YTFormSwitchField and YTAutonavSwitch; LOTAnimatedSwitch metadata only until a valid animation model is verified. Inspect Elements renderer wrapper presence, upper-level candidate interfaces and live switch node topology. Keep menu insertion and real playback/memory behavior unchanged.

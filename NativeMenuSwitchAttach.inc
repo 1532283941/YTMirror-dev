@@ -1,0 +1,204 @@
+// Development-only: one opt-in candidate on a verified native player menu.
+// Local states are not video preferences; no native business command is used.
+static NSUInteger MirrorAttachProbeSelected;
+static BOOL MirrorAttachProbeStates[2][5];
+static char MirrorAttachProbeRelayKey;
+static NSArray *MirrorMenuTestSchemaFields(Class cls);
+static BOOL MirrorMenuTestScalar(id object,NSString *name,long long *value);
+static NSString *MirrorAttachProbeName(NSUInteger variant){
+    return variant<5?@[@"None",@"ABCSwitch",@"YTFormSwitchField",@"YTAutonavSwitch",@"Toggle renderer"][variant]:@"Unknown";
+}
+static void MirrorAttachProbeSelect(NSUInteger variant){
+    if(variant>4)return;MirrorAttachProbeSelected=variant;
+    MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH selected %@",MirrorAttachProbeName(variant)]);
+}
+static BOOL MirrorAttachProbeSetOn(id control,BOOL on,BOOL animated){
+    SEL sel=NSSelectorFromString(@"setOn:animated:");
+    if(!MirrorMenuTestMethodMatches(class_getInstanceMethod([control class],sel),'v',"BB"))return NO;
+    ((void(*)(id,SEL,BOOL,BOOL))objc_msgSend)(control,sel,on,animated);return YES;
+}
+static BOOL MirrorAttachProbeReadOn(id control,BOOL *on){
+    long long value=0;if(!MirrorMenuTestScalar(control,@"isOn",&value))return NO;
+    *on=value!=0;return YES;
+}
+@interface YTMirrorMenuSwitchRelay : NSObject
+@property(nonatomic,weak) UIButton *row;
+@property(nonatomic,weak) UIControl *control;
+@property(nonatomic) NSUInteger kind;
+@property(nonatomic) NSUInteger variant;
+@property(nonatomic) BOOL direct;
+@property(nonatomic) BOOL handled;
+- (void)changed;
+- (void)rowTapped;
+@end
+@implementation YTMirrorMenuSwitchRelay
+- (void)changed{
+    if(self.handled)return;
+    BOOL on=NO;
+    if(!MirrorAttachProbeReadOn(self.control,&on))return;
+    MirrorAttachProbeStates[self.kind-1][self.variant]=on;
+    self.direct=YES;
+    MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH direct %@ mode=%lu on=%d rowTargets=%lu",MirrorAttachProbeName(self.variant),(unsigned long)self.kind,on,(unsigned long)self.row.allTargets.count]);
+    // Use the existing native dialog target, not an independent dismissal.
+    if(self.row.window && self.row.allTargets.count)
+        [self.row sendActionsForControlEvents:UIControlEventTouchUpInside];
+    self.direct=NO;
+}
+- (void)rowTapped{
+    if(self.handled)return;self.handled=YES;
+    BOOL *state=&MirrorAttachProbeStates[self.kind-1][self.variant];
+    if(!self.direct){*state=!*state; if(self.control)MirrorAttachProbeSetOn(self.control,*state,YES);}
+    MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH callback %@ mode=%lu on=%d direct=%d",MirrorAttachProbeName(self.variant),(unsigned long)self.kind,*state,self.direct]);
+}
+@end
+
+static BOOL MirrorAttachProbeFrameInit(Class cls){
+    Method m=class_getInstanceMethod(cls,@selector(initWithFrame:));
+    if(!m || method_getNumberOfArguments(m)!=3)return NO;
+    char *ret=method_copyReturnType(m),*arg=method_copyArgumentType(m,2);
+    BOOL ok=ret && ret[0]=='@' && arg && strcmp(arg,@encode(CGRect))==0;
+    free(ret);free(arg);return ok;
+}
+static id MirrorAttachProbeControlAction(NSUInteger kind,NSUInteger variant){
+    Class cls=NSClassFromString(MirrorAttachProbeName(variant));
+    if(!cls || ![cls isSubclassOfClass:UIView.class])return nil;
+    BOOL form=variant==2;
+    UIView *sample=nil;SEL factory=NSSelectorFromString(@"switchControl");
+    if(variant==3 && MirrorMenuTestMethodMatches(class_getClassMethod(cls,factory),'@',""))
+        sample=((id(*)(id,SEL))objc_msgSend)(cls,factory);
+    else if(MirrorAttachProbeFrameInit(cls))
+        sample=[[cls alloc]initWithFrame:CGRectMake(0,0,form?260:40,form?48:24)];
+    if(![sample isKindOfClass:UIView.class])return nil;
+    UIControl *control=nil;
+    if(form){
+        SEL title=NSSelectorFromString(@"setTitle:");
+        if(!MirrorMenuTestMethodMatches(class_getInstanceMethod(cls,title),'v',"@"))return nil;
+        ((void(*)(id,SEL,id))objc_msgSend)(sample,title,@"Form switch test");
+        id child=MirrorMenuTestGet(sample,@"switchControl");
+        if([child isKindOfClass:UIControl.class])control=child;
+    } else if([sample isKindOfClass:UIControl.class]) control=(UIControl *)sample;
+    if(!control || !MirrorAttachProbeSetOn(control,MirrorAttachProbeStates[kind-1][variant],NO))return nil;
+
+    Class actionClass=NSClassFromString(@"YTActionSheetAction");
+    SEL make=NSSelectorFromString(@"actionWithTitle:currentValue:iconImage:accessibilityIdentifier:handler:");
+    SEL dismiss=NSSelectorFromString(@"setShouldDismissOnAction:");
+    if(!MirrorMenuTestMethodMatches(class_getClassMethod(actionClass,make),'@',"@@@@@") ||
+       !MirrorMenuTestMethodMatches(class_getInstanceMethod(actionClass,dismiss),'v',"B"))return nil;
+    YTMirrorMenuSwitchRelay *relay=[YTMirrorMenuSwitchRelay new];relay.kind=kind;relay.variant=variant;relay.control=control;
+    void (^handler)(id)=[^(__unused id action){[relay rowTapped];} copy];
+    NSString *title=form?@" ":variant==1?@"ABC switch test":@"Autonav switch test";
+    id action=((id(*)(id,SEL,id,id,id,id,id))objc_msgSend)(actionClass,make,title,@"",
+        form?nil:[UIImage systemImageNamed:@"checkmark.circle"],@"YTMirror.SwitchAttachTest",handler);
+    id row=MirrorMenuTestRead(action,"_button");
+    if(![action isKindOfClass:actionClass] || ![row isKindOfClass:UIButton.class])return nil;
+    if(MirrorMenuTestInspectHandler(MirrorMenuTestRead(action,"_handler"))!=2)return nil;
+    relay.row=row;
+    // The presenter expects UIButton. Supply its verified standard row, then place
+    // the real host control inside this newly created row only. No native row is edited.
+    if(form){
+        SEL bind=NSSelectorFromString(@"setToggleTarget:action:");
+        if(!MirrorMenuTestMethodMatches(class_getInstanceMethod(cls,bind),'v',"@:"))return nil;
+        ((void(*)(id,SEL,id,SEL))objc_msgSend)(sample,bind,relay,@selector(changed));
+    }else [control addTarget:relay action:@selector(changed) forControlEvents:UIControlEventValueChanged];
+    sample.translatesAutoresizingMaskIntoConstraints=NO;[row addSubview:sample];
+    CGSize size=sample.intrinsicContentSize;
+    NSMutableArray *constraints=[NSMutableArray arrayWithArray:@[[sample.centerYAnchor constraintEqualToAnchor:[row centerYAnchor]],
+        [sample.trailingAnchor constraintEqualToAnchor:[row trailingAnchor] constant:-16]]];
+    if(form){
+        [constraints addObject:[sample.leadingAnchor constraintEqualToAnchor:[row leadingAnchor] constant:16]];
+        [constraints addObject:[sample.heightAnchor constraintEqualToConstant:48]];
+    }else{
+        [constraints addObject:[sample.widthAnchor constraintEqualToConstant:(size.width>0 && size.width<100)?size.width:40]];
+        [constraints addObject:[sample.heightAnchor constraintEqualToConstant:(size.height>0 && size.height<48)?size.height:24]];
+    }
+    [NSLayoutConstraint activateConstraints:constraints];
+    objc_setAssociatedObject(action,&MirrorMenuTestAttachedKey,@(kind),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(row,&MirrorAttachProbeRelayKey,relay,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ((void(*)(id,SEL,BOOL))objc_msgSend)(action,dismiss,YES);
+    MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH prepared %@ row=%@ sample=%@ switch=%@ size=%@",MirrorAttachProbeName(variant),MirrorMenuProbeClass(row),MirrorMenuProbeClass(sample),MirrorMenuProbeClass(control),NSStringFromCGSize(size)]);
+    return action;
+}
+
+static id MirrorAttachProbeField(Class cls,NSString *name){
+    for(id field in MirrorMenuTestSchemaFields(cls))if([MirrorMenuTestGet(field,@"name") isEqualToString:name])return field;
+    return nil;
+}
+static Class MirrorAttachProbeFieldClass(id field){
+    if(!field)return Nil;
+    for(NSString *n in @[@"msgClass",@"messageClass"]){
+        SEL sel=NSSelectorFromString(n);Method m=class_getInstanceMethod([field class],sel);
+        if(MirrorMenuTestMethodMatches(m,'#',""))return ((Class(*)(id,SEL))objc_msgSend)(field,sel);
+    }
+    return Nil;
+}
+static id MirrorAttachProbeMessage(Class cls){
+    Class base=NSClassFromString(@"GPBMessage");
+    if(!cls || !base || ![cls isSubclassOfClass:base])return nil;
+    SEL factory=NSSelectorFromString(@"message");
+    if(!MirrorMenuTestMethodMatches(class_getClassMethod(cls,factory),'@',""))return nil;
+    return ((id(*)(id,SEL))objc_msgSend)(cls,factory);
+}
+static BOOL MirrorAttachProbeOwnField(id model,NSString *name,id value){
+    if(!model || !MirrorAttachProbeField([model class],name))return NO;
+    [model setValue:value forKey:name];
+    id result=[model valueForKey:name];return result && [result isEqual:value];
+}
+static id MirrorAttachProbeText(id model,id field,NSString *text){
+    Class cls=MirrorAttachProbeFieldClass(field);
+    if(!cls){id value=[model valueForKey:@"defaultText"];cls=[value class];}
+    if(!cls){MirrorMenuProbeAppend(@"ATTACH renderer defaultText message class unavailable");return nil;}
+    id msg=MirrorAttachProbeMessage(cls);
+    if(!msg)return nil;
+    if(MirrorAttachProbeOwnField(msg,@"simpleText",text))return msg;
+    id runs=MirrorAttachProbeField(cls,@"runs");
+    if(!runs)runs=MirrorAttachProbeField(cls,@"runsArray");
+    Class runClass=MirrorAttachProbeFieldClass(runs);
+    id run=MirrorAttachProbeMessage(runClass);
+    if(run && MirrorAttachProbeOwnField(run,@"text",text)){
+        id array=[msg valueForKey:@"runsArray"];
+        if([array respondsToSelector:@selector(addObject:)]){[array addObject:run];return msg;}
+    }
+    MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH renderer title not constructed class=%@",NSStringFromClass(cls)]);
+    return nil;
+}
+static id MirrorAttachProbeRendererAction(id menu,id entry,id responder,NSUInteger kind){
+    Class cls=NSClassFromString(@"YTIToggleMenuServiceItemRenderer");
+    id model=MirrorAttachProbeMessage(cls);if(!model){MirrorMenuProbeAppend(@"ATTACH renderer message unavailable");return nil;}
+    id text=MirrorAttachProbeText(model,MirrorAttachProbeField(cls,@"defaultText"),@"Renderer switch test");
+    if(!text || !MirrorAttachProbeOwnField(model,@"defaultText",text)){MirrorMenuProbeAppend(@"ATTACH renderer defaultText rejected");return nil;}
+    BOOL state=MirrorAttachProbeStates[kind-1][4];
+    if(!MirrorAttachProbeOwnField(model,@"toggledText",text) ||
+       !MirrorAttachProbeOwnField(model,@"isToggled",@(state)) ||
+       !MirrorAttachProbeOwnField(model,@"hasToggleSwitch",@YES)){MirrorMenuProbeAppend(@"ATTACH renderer local fields rejected");return nil;}
+    // Local model only. No service endpoint, entity key, request or logging payload.
+    SEL factory=NSSelectorFromString(@"toggleMenuItemWithServiceItemRenderer:entry:firstResponder:");
+    if(!MirrorMenuTestMethodMatches(class_getInstanceMethod([menu class],factory),'@',"@@@"))return nil;
+    MirrorMenuProbeAppend(@"ATTACH renderer model ready; invoking native factory without endpoints");
+    id action=((id(*)(id,SEL,id,id,id))objc_msgSend)(menu,factory,model,entry,responder);
+    Class actionClass=NSClassFromString(@"YTActionSheetAction");
+    if(![action isKindOfClass:actionClass]){MirrorMenuProbeAppend(@"ATTACH renderer factory returned no action");return nil;}
+    id button=MirrorMenuTestRead(action,"_button");
+    if(![button isKindOfClass:UIButton.class])return nil;
+    // Never present a factory-generated callback or any existing button target.
+    if(((UIButton *)button).allTargets.count){MirrorMenuProbeAppend(@"ATTACH renderer has pre-existing button targets; not presented");return nil;}
+    NSUInteger abi=MirrorMenuTestInspectHandler(MirrorMenuTestRead(action,"_handler"));
+    SEL setHandler=NSSelectorFromString(@"setHandler:"),dismiss=NSSelectorFromString(@"setShouldDismissOnAction:");
+    if(!abi || !MirrorMenuTestMethodMatches(class_getInstanceMethod(actionClass,setHandler),'v',"@") ||
+       !MirrorMenuTestMethodMatches(class_getInstanceMethod(actionClass,dismiss),'v',"B"))return nil;
+    YTMirrorMenuSwitchRelay *relay=[YTMirrorMenuSwitchRelay new];relay.kind=kind;relay.variant=4;relay.row=button;
+    id handler=nil; if(abi==1)handler=[^ { [relay rowTapped]; } copy];else handler=[^(__unused id a){[relay rowTapped];} copy];
+    ((void(*)(id,SEL,id))objc_msgSend)(action,setHandler,handler);
+    if(MirrorMenuTestRead(action,"_handler")!=handler){MirrorMenuProbeAppend(@"ATTACH renderer local handler verification failed");return nil;}
+    ((void(*)(id,SEL,BOOL))objc_msgSend)(action,dismiss,YES);
+    objc_setAssociatedObject(action,&MirrorMenuTestAttachedKey,@(kind),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH renderer prepared row=%@ local callback installed",MirrorMenuProbeClass(button)]);
+    return action;
+}
+static id MirrorAttachProbeMake(id menu,id entry,id responder,NSUInteger kind){
+    NSUInteger v=MirrorAttachProbeSelected;if(!v || v>4)return nil;
+    @try{
+        id action=v==4?MirrorAttachProbeRendererAction(menu,entry,responder,kind):MirrorAttachProbeControlAction(kind,v);
+        MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH %@ result=%@",MirrorAttachProbeName(v),action?@"ready":@"unavailable"]);
+        return action;
+    }@catch(__unused NSException *e){MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH %@ exception; original test retained",MirrorAttachProbeName(v)]);return nil;}
+}

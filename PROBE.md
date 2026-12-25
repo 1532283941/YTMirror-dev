@@ -1,17 +1,12 @@
-# Player-menu switch probe (0.4.72-probe)
+# Player menu attachment probe (0.4.73-probe)
 
-Development only. The successful 0.4.70-dev test row and local test behavior are unchanged. No real mirror/memory changes, no actual switch insertion.
+Development only. Existing automatic test row remains unchanged. All new states are local, separate for normal videos and Shorts, and reset on process restart. No real mirror or saved memory changes. No new repeating hooks or timers.
 
-A. Standalone switch lab
-1. YouTube Settings > Mirror Memory. Two-finger triple-tap the search box. The development-only Switch probe page opens. Double-tap remains log export, with a short delay to distinguish triple-tap.
-2. Load each sample individually, starting with ABCSwitch. Test direct tapping, On, Off, and Read. Note whether the icon changes, animations, size and event counts. Repeat with YTFormSwitchField and YTAutonavSwitch. The latter is only a comparison sample.
-3. LOTAnimatedSwitch is metadata-only; no animation model has yet been independently established. It is expected not to display.
-4. Done returns to Mirror Memory. If convenient, change the YouTube theme, return to the lab and repeat. No forced theme or custom painting.
+1. Settings > Mirror Memory > two-finger triple-tap search field. At the top of the Switch probe page, select ABC, Form, Auto or Renderer. None disables the new test. Selection only lasts until YouTube restarts. Done.
+2. Open a normal video. Open the gear menu. The old test row should still be present, plus one new candidate if available. Observe title, control, spacing and menu animation. Tap actual switch, observe whether it updates and dismisses the menu. Reopen and confirm state. Tap the row/title, if present, and check dismissal and state again.
+3. Repeat for Shorts. Then select another candidate from Mirror Memory. Repeat for all four. Do not force an unsupported candidate; if missing, log the result.
+4. Independent candidates use their default colors. ABC and Auto have the native action row plus an actual switch; Form contains the actual title/switch component placed inside the verified UIButton row. Direct switch events request the existing row action; title taps update local state. No host menu rows are modified.
+5. Renderer is a local test GPB message without service endpoints or entity key. Only insert a native factory result if it has safe button/handler shape and the original callback was replaced with a verified local one. Failure simply retains the original test row. No service command is executed.
+6. Optionally two-finger long-press before opening playback menu and within the menu to capture more structural detail. Export TXT from Mirror Memory with two-finger double-tap search box. No History visit required.
 
-B. Elements route
-1. Open a regular video, two-finger long-press playback, open gear and two-finger long-press in the menu.
-2. Open More, two-finger long-press. Toggle Loop video, reopen gear > More, two-finger long-press again. Restore the original setting.
-3. Shorts: test automatic test row insertion and capture its menu. Tap test row to confirm dismissal.
-4. Export from Mirror Memory with two-finger double-tap search box. No History visit needed.
-
-New structural diagnostics capture present menu wrapper field types, upper-level candidate class/method signatures, and the already-rendered Elements switch node tree and linked model/state types. No new global hooks, no construction or mutation of Elements data, no copying or exporting native assets, arbitrary text or command payloads. The standalone lab uses local test data and only creates candidate views on explicit Load.
+If an app crash occurs, restart; candidate resets to None. Test each separately rather than committing all at once.

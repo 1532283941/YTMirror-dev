@@ -144,9 +144,10 @@ static id MirrorMenuTestMakeAction(NSUInteger kind) {
     objc_setAssociatedObject(action,&MirrorMenuTestAttachedKey,@(kind),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return action;
 }
+#include "NativeMenuSwitchAttach.inc"
 // Only invoked after the host builds its original action array. The gear tap is a
 // single-use provenance signal, not a timer or a video-state check.
-static id MirrorMenuTestMaybeAppend(id source,id responder,id original) {
+static id MirrorMenuTestMaybeAppend(id menu,id source,id entry,id responder,id original) {
     if(!NSThread.isMainThread || ![original isKindOfClass:NSArray.class]) return original;
     NSString *responderName=MirrorMenuProbeClass(responder);
     BOOL normalResponder=[responderName isEqualToString:@"YTMainAppVideoPlayerOverlayViewController"];
@@ -201,10 +202,12 @@ static id MirrorMenuTestMaybeAppend(id source,id responder,id original) {
     MirrorMenuTestEvent([NSString stringWithFormat:@"TEST appended mode=%@ before=%lu after=%lu button=%@ state=%d",
         kind==1?@"normal":@"shorts",(unsigned long)actions.count,(unsigned long)updated.count,
         MirrorMenuProbeClass(MirrorMenuTestRead(action,"_button")),kind==1?MirrorMenuTestRegularState:MirrorMenuTestShortsState]);
+    id candidate=MirrorAttachProbeMake(menu,entry,responder,kind);
+    if(candidate)[updated addObject:candidate];
     return updated;
 }
-static id MirrorMenuTestSafelyAppend(id source,id responder,id original) {
-    @try { return MirrorMenuTestMaybeAppend(source,responder,original); }
+static id MirrorMenuTestSafelyAppend(id menu,id source,id entry,id responder,id original) {
+    @try { return MirrorMenuTestMaybeAppend(menu,source,entry,responder,original); }
     @catch(__unused NSException *error) {
         MirrorMenuTestEvent(@"TEST append interrupted; returning original native actions");
         return original;
@@ -303,7 +306,7 @@ static void MirrorMenuTestInstallFactoryTrace(void) {
         IMP hook=imp_implementationWithBlock(^id(id self,id renderers,id view,id entry,BOOL logItems,id responder){
             id result=((id(*)(id,SEL,id,id,id,BOOL,id))original)(self,detailedSel,renderers,view,entry,logItems,responder);
             MirrorMenuTestTraceResult(detailedSel,renderers,entry,responder,result);
-            return MirrorMenuTestSafelyAppend(view,responder,result);
+            return MirrorMenuTestSafelyAppend(self,view,entry,responder,result);
         });
         InstallHook(menu,detailedSel,detailedMethod,hook);
         MirrorMenuTestEvent(@"TEST action-array hook installed");

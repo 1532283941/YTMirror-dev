@@ -153,12 +153,16 @@ static NSString *MirrorLabState(id control) {
         [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-16],
         [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-32]]];
     UILabel *note=[UILabel new];note.numberOfLines=0;note.text=@"Load one sample at a time. Tap the actual switch; test On, Off and Read. No playback or memory changes.";[stack addArrangedSubview:note];
+    UILabel *choose=[UILabel new];choose.numberOfLines=0;choose.text=@"Choose ONE candidate for the next player menu (regular and Shorts). None keeps the old test only.";[stack addArrangedSubview:choose];
+    UISegmentedControl *pick=[[UISegmentedControl alloc]initWithItems:@[@"None",@"ABC",@"Form",@"Auto",@"Renderer"]];pick.selectedSegmentIndex=MirrorAttachProbeSelected;
+    [pick addTarget:self action:@selector(pickCandidate:) forControlEvents:UIControlEventValueChanged];[stack addArrangedSubview:pick];
     NSMutableArray *rows=[NSMutableArray array];
     for(NSString *name in @[@"ABCSwitch",@"YTFormSwitchField",@"YTAutonavSwitch",@"LOTAnimatedSwitch"]){
         YTMirrorSwitchLabRow *row=[[YTMirrorSwitchLabRow alloc]initWithClassName:name];[stack addArrangedSubview:row];[rows addObject:row];
     }
     self.rows=rows;
 }
+- (void)pickCandidate:(UISegmentedControl *)sender{if(sender.selectedSegmentIndex>=0)MirrorAttachProbeSelect((NSUInteger)sender.selectedSegmentIndex);}
 - (void)closeLab{for(YTMirrorSwitchLabRow *row in self.rows)if(row.switchControl)[row report:@"Close"];[self dismissViewControllerAnimated:YES completion:nil];}
 @end
 static void MirrorMenuShowSwitchLab(UIView *source){
