@@ -1,3 +1,5 @@
+#include <string.h>
+#include <stddef.h>
 // Development-only, opt-in menu inspection. No menu injection or playback changes.
 static NSMutableString *MirrorMenuProbeLog;
 static NSMutableSet<NSString *> *MirrorMenuProbeClasses;
@@ -7,31 +9,45 @@ static __weak UIWindow *MirrorMenuProbeArmedWindow;
 static NSUInteger MirrorMenuProbeActions;
 static NSUInteger MirrorMenuProbeSnapshots, MirrorMenuProbeTouches;
 static char MirrorMenuProbeWindowKey, MirrorMenuProbeExportKey;
-static const NSUInteger MirrorMenuProbeLimit = 650000;
+static const NSUInteger MirrorMenuProbeLimit = 1200000;
 
 static NSString *MirrorMenuProbeClass(id object) {
     return object ? NSStringFromClass([object class]) : @"nil";
 }
 static void MirrorMenuProbeAppend(NSString *line) {
     if (!MirrorMenuProbeLog) MirrorMenuProbeLog = [NSMutableString stringWithString:
-        [NSString stringWithFormat:@"YTMirror 0.4.67-probe | %@ | iOS %@\n",
+        [NSString stringWithFormat:@"YTMirror 0.4.68-probe | %@ | iOS %@\n",
             [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion]];
-    if (MirrorMenuProbeLog.length + line.length + 1 > MirrorMenuProbeLimit) return;
+    if (MirrorMenuProbeLog.length + line.length + 128 > MirrorMenuProbeLimit) {
+        static BOOL truncated;
+        if(!truncated) {truncated=YES;[MirrorMenuProbeLog appendString:@"\nLOG LIMIT REACHED; restart YouTube to capture a new session.\n"];}
+        return;
+    }
     [MirrorMenuProbeLog appendFormat:@"%@\n",line];
+}
+static BOOL MirrorMenuProbeFocusedClass(Class cls) {
+    if (!cls) return NO;
+    NSString *n=NSStringFromClass(cls).lowercaseString;
+    for (NSString *part in @[@"actionsheet",@"dialogview",@"menuitem",@"menucontroller",@"defaultsheet",
+        @"bottomsheet",@"toggle",@"switch",@"showactionsheet",@"listoption",@"elmpbbutton",
+        @"elmpbtoggle",@"elmpbaction",@"elmview",@"animatedvector",@"lotanimation"]) {
+        if ([n containsString:part]) return YES;
+    }
+    return NO;
 }
 static BOOL MirrorMenuProbeRelevant(NSString *name) {
     NSString *lower=name.lowercaseString;
     for (NSString *term in @[@"menu",@"sheet",@"setting",@"action",@"switch",@"toggle",@"renderer",@"command",
                              @"endpoint",@"item",@"entry",@"model",@"section",@"delegate",@"selection",@"present",
                              @"overlay",@"option",@"context",@"handler",@"tap",@"button",@"select",@"checked",
-                             @"enabled",@"accessory",@"switch",@"list",@"panel",@"dismiss",@"dataSource"]) {
+                             @"enabled",@"accessory",@"switch",@"list",@"panel",@"dismiss",@"dataSource",@"state",@"element",@"proto",@"object",@"view",@"icon",@"init",@"value",@"style"]) {
         if ([lower containsString:term.lowercaseString]) return YES;
     }
     return NO;
 }
 static BOOL MirrorMenuProbeHostClass(Class cls) {
     NSString *name=NSStringFromClass(cls);
-    return [name hasPrefix:@"YT"] || [name hasPrefix:@"GOO"] || [name hasPrefix:@"AS"] ||
+    return [name hasPrefix:@"YT"] || [name hasPrefix:@"GOO"] || [name hasPrefix:@"AS"] || [name hasPrefix:@"_AS"] ||
         [name hasPrefix:@"ELM"] || [name hasPrefix:@"GMD"];
 }
 static void MirrorMenuProbeDescribeClass(Class cls) {
@@ -45,9 +61,9 @@ static void MirrorMenuProbeDescribeClass(Class cls) {
         Class target=kind ? object_getClass(cls) : cls;
         unsigned count=0; Method *methods=class_copyMethodList(target,&count);
         NSUInteger shown=0;
-        for (unsigned i=0;i<count && shown<85;i++) {
+        for (unsigned i=0;i<count && shown<(MirrorMenuProbeFocusedClass(cls)?180:65);i++) {
             NSString *sel=NSStringFromSelector(method_getName(methods[i]));
-            if (!MirrorMenuProbeRelevant(sel) && ![sel hasPrefix:@"init"]) continue;
+            if (!MirrorMenuProbeFocusedClass(cls) && !MirrorMenuProbeRelevant(sel) && ![sel hasPrefix:@"init"]) continue;
             const char *encoding=method_getTypeEncoding(methods[i]);
             MirrorMenuProbeAppend([NSString stringWithFormat:@"  %c %@ %s",kind?'+':'-',sel,encoding?:"?"]);
             shown++;
@@ -58,46 +74,87 @@ static void MirrorMenuProbeDescribeClass(Class cls) {
     NSUInteger shown=0;
     for (unsigned i=0;i<count && shown<55;i++) {
         NSString *ivar=[NSString stringWithUTF8String:ivar_getName(ivars[i])];
-        if (!MirrorMenuProbeRelevant(ivar)) continue;
+        if (!MirrorMenuProbeFocusedClass(cls) && !MirrorMenuProbeRelevant(ivar)) continue;
         MirrorMenuProbeAppend([NSString stringWithFormat:@"  ivar %@ %s",ivar,ivar_getTypeEncoding(ivars[i])?:"?"]);
         shown++;
     }
     free(ivars);
 }
-// Read object-valued, semantically named ivars only; never call private getters or print contents.
+// Only inspect semantically relevant ivars. Do not invoke private methods or log arbitrary text.
+static BOOL MirrorMenuProbeStateField(NSString *name) {
+    NSString *n=name.lowercaseString;
+    if ([n hasPrefix:@"_"]) n=[n substringFromIndex:1];
+    return [@[@"on",@"ison",@"checked",@"ischecked",@"selected",@"isselected",@"enabled",@"isenabled",
+        @"toggled",@"istoggled",@"active",@"isactive",@"switchon",@"toggleon",@"switchstate",@"togglestate",
+        @"checkedstate",@"selectionstate",@"ischeckedstate",@"isdisabled",@"disabled"] containsObject:n];
+}
+static BOOL MirrorMenuProbeModelField(NSString *name) {
+    NSString *n=name.lowercaseString;
+    for (NSString *term in @[@"action",@"item",@"renderer",@"command",@"endpoint",@"model",@"element",
+        @"context",@"delegate",@"sheet",@"dialog",@"switch",@"toggle",@"object",@"option",@"entry",
+        @"button",@"proto",@"list",@"accessory",@"state",@"content",@"view"]) {
+        if ([n containsString:term]) return YES;
+    }
+    return NO;
+}
 static void MirrorMenuProbeDescribeObject(id object,NSUInteger depth) {
-    if (!object || depth>1 || !MirrorMenuProbeHostClass([object class])) return;
+    if (!object || depth>4 || !MirrorMenuProbeHostClass([object class])) return;
     if (!MirrorMenuProbeObjects) MirrorMenuProbeObjects=[NSMutableSet set];
     NSString *key=[NSString stringWithFormat:@"%p",(__bridge void *)object];
-    if ([MirrorMenuProbeObjects containsObject:key] || MirrorMenuProbeObjects.count>=240) return;
+    if ([MirrorMenuProbeObjects containsObject:key] || MirrorMenuProbeObjects.count>=140) return;
     [MirrorMenuProbeObjects addObject:key];
-    for (Class cls=[object class];MirrorMenuProbeHostClass(cls);cls=class_getSuperclass(cls)) {
+    MirrorMenuProbeAppend([NSString stringWithFormat:@"OBJECT %@ #%@ depth=%lu",MirrorMenuProbeClass(object),key,(unsigned long)depth]);
+    for (Class cls=[object class];cls && MirrorMenuProbeHostClass(cls);cls=class_getSuperclass(cls)) {
         MirrorMenuProbeDescribeClass(cls);
         unsigned count=0; Ivar *ivars=class_copyIvarList(cls,&count);
         NSUInteger shown=0;
-        for (unsigned i=0;i<count && shown<30;i++) {
-            const char *type=ivar_getTypeEncoding(ivars[i]);
-            NSString *name=[NSString stringWithUTF8String:ivar_getName(ivars[i])];
+        for (unsigned i=0;i<count && shown<40;i++) {
+            Ivar ivar=ivars[i];
+            const char *type=ivar_getTypeEncoding(ivar);
+            NSString *name=[NSString stringWithUTF8String:ivar_getName(ivar)];
             NSString *lower=name.lowercaseString;
-            if (!type || type[0]!='@' || type[1]=='?' || !MirrorMenuProbeRelevant(name)) continue;
-            // Skip handlers/closures, unrelated text, images, and mutable scalar state.
-            if ([lower containsString:@"block"] || [lower containsString:@"handler"] ||
-                [lower containsString:@"label"] || [lower containsString:@"image"] ||
+            if (!type) continue;
+            // A declared single-byte boolean is read without calling any getter.
+            if (MirrorMenuProbeStateField(name) && (strcmp(type,"B")==0 || strcmp(type,"c")==0)) {
+                ptrdiff_t offset=ivar_getOffset(ivar);
+                if(offset>=0 && (size_t)offset<class_getInstanceSize([object class])) {
+                    unsigned char value=0;
+                    memcpy(&value,((const unsigned char *)(__bridge const void *)object)+offset,1);
+                    MirrorMenuProbeAppend([NSString stringWithFormat:@"  STATE %@.%@=%u",MirrorMenuProbeClass(object),name,(unsigned)value]);
+                    shown++;
+                }
+                continue;
+            }
+            if (!MirrorMenuProbeModelField(name) || type[0]!='@') continue;
+            if (type[1]=='?' || [lower containsString:@"block"] || [lower containsString:@"handler"]) {
+                MirrorMenuProbeAppend([NSString stringWithFormat:@"  CALLBACK FIELD %@.%@ %s",MirrorMenuProbeClass(object),name,type]);
+                shown++;
+                continue;
+            }
+            if ([lower containsString:@"label"] || [lower containsString:@"image"] ||
                 [lower containsString:@"text"] || [lower containsString:@"title"]) continue;
             id value=nil;
-            @try { value=object_getIvar(object,ivars[i]); } @catch (__unused NSException *error) {}
+            @try { value=object_getIvar(object,ivar); } @catch (__unused NSException *error) {}
             if (!value) continue;
-            MirrorMenuProbeAppend([NSString stringWithFormat:@"  OBJECT %@.%@ -> %@",MirrorMenuProbeClass(object),name,MirrorMenuProbeClass(value)]);
+            MirrorMenuProbeAppend([NSString stringWithFormat:@"  LINK %@.%@ -> %@ #%p",MirrorMenuProbeClass(object),name,MirrorMenuProbeClass(value),(__bridge void *)value]);
             shown++;
             if ([value isKindOfClass:NSArray.class]) {
                 NSArray *array=value;
-                NSUInteger limit=MIN(array.count,(NSUInteger)10);
+                NSUInteger limit=MIN(array.count,(NSUInteger)16);
+                MirrorMenuProbeAppend([NSString stringWithFormat:@"    array count=%lu",(unsigned long)array.count]);
                 for (NSUInteger n=0;n<limit;n++) {
                     id item=array[n];
-                    MirrorMenuProbeAppend([NSString stringWithFormat:@"    item[%lu] %@",(unsigned long)n,MirrorMenuProbeClass(item)]);
-                    if (depth==0) MirrorMenuProbeDescribeObject(item,1);
+                    MirrorMenuProbeAppend([NSString stringWithFormat:@"    item[%lu] %@ #%p",(unsigned long)n,MirrorMenuProbeClass(item),(__bridge void *)item]);
+                    if(depth<4 && MirrorMenuProbeHostClass([item class])) MirrorMenuProbeDescribeObject(item,depth+1);
                 }
-            } else if (depth==0) MirrorMenuProbeDescribeObject(value,1);
+            } else if (depth<4 && MirrorMenuProbeHostClass([value class])) {
+                // Limit recursion into application-wide context, delegate and controller graphs.
+                if (![lower containsString:@"context"] && (MirrorMenuProbeFocusedClass([value class]) ||
+                    (![value isKindOfClass:UIView.class] && ![value isKindOfClass:UIViewController.class] &&
+                     ![lower containsString:@"delegate"] && ([lower containsString:@"renderer"] || [lower containsString:@"element"] || [lower containsString:@"command"] || [lower containsString:@"model"] || [lower containsString:@"proto"] || [lower containsString:@"action"])))) {
+                    MirrorMenuProbeDescribeObject(value,depth+1);
+                }
+            }
         }
         free(ivars);
     }
@@ -119,7 +176,7 @@ static void MirrorMenuProbeController(UIViewController *controller,NSUInteger de
     if (!controller || depth>5) return;
     MirrorMenuProbeAppend([NSString stringWithFormat:@"CONTROLLER depth=%lu %@ visible=%d",
         (unsigned long)depth,MirrorMenuProbeClass(controller),controller.viewIfLoaded.window!=nil]);
-    MirrorMenuProbeDescribeObject(controller,0);
+    if (MirrorMenuProbeFocusedClass(controller.class)) MirrorMenuProbeDescribeObject(controller,0);
     if (controller.presentedViewController) MirrorMenuProbeController(controller.presentedViewController,depth+1);
     for (UIViewController *child in controller.childViewControllers) {
         if (child!=controller.presentedViewController && child.viewIfLoaded.window) MirrorMenuProbeController(child,depth+1);
@@ -142,34 +199,97 @@ static void MirrorMenuProbeInventory(void) {
     MirrorMenuProbeAppend([NSString stringWithFormat:@"CANDIDATE CLASS NAMES total=%lu",(unsigned long)names.count]);
     for(NSUInteger i=0;i<MIN(names.count,(NSUInteger)350);i++) MirrorMenuProbeAppend(names[i]);
 }
+// Known host labels only: correlate rows without recording video titles or arbitrary user text.
+static NSString *MirrorMenuProbeKnownLabel(UIView *view) {
+    static NSSet<NSString *> *allowed;
+    if(!allowed) allowed=[NSSet setWithArray:@[@"画质",@"播放速度",@"字幕",@"锁定屏幕",@"更多",
+        @"循环播放视频",@"氛围模式",@"稳定音量",@"休眠定时器",@"帮助和反馈",@"说明",@"清屏",
+        @"不感兴趣",@"不推荐此频道",@"举报",@"发送反馈",@"Quality",@"Playback speed",
+        @"Captions",@"Lock screen",@"More",@"Loop video",@"Ambient mode",@"Stable volume",
+        @"Sleep timer",@"Help & feedback",@"Description",@"Clear display",@"Not interested",
+        @"Don't recommend channel",@"Report",@"Send feedback"]];
+    NSString *label=nil;
+    if([view isKindOfClass:UILabel.class]) label=((UILabel *)view).text;
+    else if([view isKindOfClass:UIButton.class]) label=((UIButton *)view).currentTitle;
+    if(!label.length && [view isKindOfClass:UIControl.class]) label=view.accessibilityLabel;
+    return label && [allowed containsObject:label] ? label : @"";
+}
+static BOOL MirrorMenuProbeVisible(UIView *view,__unused UIWindow *window) {
+    if (!view || view.hidden || view.alpha<0.01) return NO;
+    // A UIWindow is not required to report itself via -window. Traversal starts
+    // at subviews of the explicit window, so ancestry is already established.
+    return YES;
+}
+static UIView *MirrorMenuProbeFindDialog(UIWindow *window) {
+    NSMutableArray<UIView *> *stack=[NSMutableArray arrayWithArray:window.subviews];
+    NSUInteger scanned=0;
+    while(stack.count && scanned++<2000) {
+        UIView *v=stack.lastObject;[stack removeLastObject];
+        if(!MirrorMenuProbeVisible(v,window)) continue;
+        NSString *n=MirrorMenuProbeClass(v);
+        if([n containsString:@"DialogView"] && ![n containsString:@"Controller"] &&
+            !CGRectIsEmpty(v.bounds)) return v;
+        [stack addObjectsFromArray:v.subviews];
+    }
+    return nil;
+}
+static NSUInteger MirrorMenuProbeViewTree(UIWindow *window,UIView *dialog) {
+    NSMutableArray<UIView *> *stack=dialog?[NSMutableArray arrayWithObject:dialog]:
+        [NSMutableArray arrayWithArray:window.subviews];
+    NSUInteger visited=0,examined=0,limit=dialog?350:140;
+    while(stack.count && visited<limit && examined++<2000) {
+        UIView *view=stack.lastObject;[stack removeLastObject];
+        if(!MirrorMenuProbeVisible(view,window)) continue;
+        CGRect rect=[view convertRect:view.bounds toView:window];
+        // Do not prune descendants merely because a structural parent has a zero-sized frame.
+        [stack addObjectsFromArray:view.subviews];
+        if (!CGRectIntersectsRect(rect,window.bounds) && view!=dialog) continue;
+        visited++;
+        NSString *label=MirrorMenuProbeKnownLabel(view);
+        MirrorMenuProbeAppend([NSString stringWithFormat:@"VIEW %@ #%p parent=%@ #%p frame=%@%@%@",
+            MirrorMenuProbeClass(view),(__bridge void *)view,MirrorMenuProbeClass(view.superview),
+            (__bridge void *)view.superview,NSStringFromCGRect(rect),MirrorMenuProbeControl(view),
+            label.length?[NSString stringWithFormat:@" knownLabel=%@",label]:@""]);
+        if (MirrorMenuProbeFocusedClass(view.class) && MirrorMenuProbeHostClass(view.class)) {
+            @try { MirrorMenuProbeDescribeObject(view,0); } @catch (__unused NSException *error) { MirrorMenuProbeAppend(@"VIEW model inspection interrupted"); }
+        }
+    }
+    MirrorMenuProbeAppend([NSString stringWithFormat:@"VIEW NODES %lu examined=%lu (limit %lu)",(unsigned long)visited,(unsigned long)examined,(unsigned long)limit]);
+    return visited;
+}
 static void MirrorMenuProbeSnapshot(UIWindow *window) {
     if (!window || MirrorMenuProbeSnapshots>=12) return;
     MirrorMenuProbeSnapshots++;
-    // Per-snapshot objects: the same renderer/view can acquire different state.
     [MirrorMenuProbeObjects removeAllObjects];
     MirrorMenuProbeAppend([NSString stringWithFormat:@"\n===== SNAPSHOT %lu | window=%@ =====",(unsigned long)MirrorMenuProbeSnapshots,MirrorMenuProbeClass(window)]);
-    MirrorMenuProbeController(window.rootViewController,0);
-    NSMutableArray<UIView *> *stack=[NSMutableArray arrayWithObject:window];
-    NSUInteger visited=0;
-    while(stack.count && visited<450) {
-        UIView *view=stack.lastObject;[stack removeLastObject];
-        if(view.hidden || view.alpha<0.01 || !view.window) continue;
-        visited++;
-        UIView *parent=view.superview;
-        NSString *name=MirrorMenuProbeClass(view);
-        CGRect rect=[view convertRect:view.bounds toView:window];
-        if (!CGRectIntersectsRect(rect,window.bounds) && view!=window) continue;
-        MirrorMenuProbeAppend([NSString stringWithFormat:@"VIEW %@ parent=%@ frame=%@%@",
-            name,MirrorMenuProbeClass(parent),NSStringFromCGRect(rect),MirrorMenuProbeControl(view)]);
-        if (MirrorMenuProbeHostClass(view.class) && (MirrorMenuProbeRelevant(name) || [view isKindOfClass:UIControl.class])) {
-            MirrorMenuProbeDescribeObject(view,0);
-        }
-        // Push in display order so top-most, late-added children are inspected first.
-        [stack addObjectsFromArray:view.subviews];
+    // Prioritize the exact previously observed classes before the general inventory budget.
+    for(NSString *name in @[@"YTActionSheetAction",@"YTDefaultSheetController",@"YTBottomSheetController",
+        @"YTElementsDefaultSheetController",@"YTMenuController",@"YTActionSheetDialogViewController",
+        @"YTMinimumWidthDialogView",@"GOODialogView",@"GOODialogViewAction",@"YTMenuItemElementsMDCButton",
+        @"YTMenuItemMDCButton",@"ELMView",@"ELMPBShowActionSheetCommand",@"ELMAnimatedVectorViewObjC"]) {
+        Class cls=NSClassFromString(name);
+        if(cls) MirrorMenuProbeDescribeClass(cls);
+        else if(MirrorMenuProbeSnapshots==1) MirrorMenuProbeAppend([NSString stringWithFormat:@"CLASS absent %@",name]);
     }
-    MirrorMenuProbeAppend([NSString stringWithFormat:@"VIEW NODES %lu (limit 450)",(unsigned long)visited]);
+    UIWindow *captureWindow=window;
+    UIView *dialog=MirrorMenuProbeFindDialog(window);
+    if(!dialog) {
+        for(UIWindow *other in window.windowScene.windows.reverseObjectEnumerator) {
+            if(other==window || other.hidden || other.alpha<0.01) continue;
+            UIView *candidate=MirrorMenuProbeFindDialog(other);
+            if(candidate) {captureWindow=other;dialog=candidate;break;}
+        }
+    }
+    MirrorMenuProbeAppend([NSString stringWithFormat:@"DIALOG %@ #%p window=%@ subviews=%lu",
+        MirrorMenuProbeClass(dialog),(__bridge void *)dialog,MirrorMenuProbeClass(captureWindow),
+        (unsigned long)captureWindow.subviews.count]);
+    @try { MirrorMenuProbeController(captureWindow.rootViewController,0); }
+    @catch (__unused NSException *error) { MirrorMenuProbeAppend(@"Controller inspection interrupted"); }
+    // Always attempt the visible tree even if a specific private model was unavailable.
+    @try { MirrorMenuProbeViewTree(captureWindow,dialog); }
+    @catch (__unused NSException *error) { MirrorMenuProbeAppend(@"View tree inspection interrupted"); }
     MirrorMenuProbeInventory();
-    MirrorMenuProbeTouches=0; MirrorMenuProbeActions=0; MirrorMenuProbeArmedWindow=window; MirrorMenuProbeUntil=CFAbsoluteTimeGetCurrent()+25;
+    MirrorMenuProbeTouches=0; MirrorMenuProbeActions=0; MirrorMenuProbeArmedWindow=captureWindow; MirrorMenuProbeUntil=CFAbsoluteTimeGetCurrent()+25;
 }
 static BOOL MirrorMenuProbeArmed(void) {
     return MirrorMenuProbeUntil>CFAbsoluteTimeGetCurrent() && MirrorMenuProbeTouches<5;
@@ -179,13 +299,14 @@ static void MirrorMenuProbeObserveTouch(UIEvent *event) {
     UITouch *touch=event.allTouches.anyObject;
     if (touch.phase!=UITouchPhaseEnded) return;
     MirrorMenuProbeTouches++;
+    [MirrorMenuProbeObjects removeAllObjects];
     UIView *view=touch.view;
-    MirrorMenuProbeAppend([NSString stringWithFormat:@"TOUCH_END %lu",(unsigned long)MirrorMenuProbeTouches]);
+    MirrorMenuProbeAppend([NSString stringWithFormat:@"TOUCH_END %lu point=%@",(unsigned long)MirrorMenuProbeTouches,NSStringFromCGPoint([touch locationInView:touch.window])]);
     for (NSUInteger depth=0;view && depth<10;depth++,view=view.superview) {
-        MirrorMenuProbeAppend([NSString stringWithFormat:@"  %@%@",MirrorMenuProbeClass(view),MirrorMenuProbeControl(view)]);
+        MirrorMenuProbeAppend([NSString stringWithFormat:@"  %@ #%p%@ knownLabel=%@",MirrorMenuProbeClass(view),(__bridge void *)view,MirrorMenuProbeControl(view),MirrorMenuProbeKnownLabel(view)]);
         for (UIGestureRecognizer *g in view.gestureRecognizers)
             MirrorMenuProbeAppend([NSString stringWithFormat:@"    gesture %@ state=%ld",MirrorMenuProbeClass(g),(long)g.state]);
-        MirrorMenuProbeDescribeObject(view,0);
+        if (MirrorMenuProbeFocusedClass(view.class)) MirrorMenuProbeDescribeObject(view,0);
     }
 }
 @interface YTMirrorMenuProbeGesture : NSObject <UIGestureRecognizerDelegate>

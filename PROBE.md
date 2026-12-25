@@ -1,12 +1,12 @@
-# Player-menu inspection (0.4.67-probe)
+# Player-menu inspection (0.4.68-probe)
 
-Development-only build; do not distribute as a stable release.
+Development-only build; do not distribute as a stable release. No test switches are inserted yet.
 
-1. Open a normal video, enter the gear menu, wait for its animation to finish.
-2. Touch and hold two fingers on the menu for about one second. A short haptic tick indicates a capture.
-3. Tap a harmless existing switch once (e.g. an option you can restore), reopen the menu if necessary, and capture again. Capture a relevant submenu too.
-4. Open Shorts, use its existing More menu and repeat the capture in both the main menu and relevant submenu.
-5. Exit playback menus, enter YouTube Settings > Mirror Memory, then double-tap its search box with two fingers to export the combined TXT.
-6. Restore any host option you toggled. Send the TXT and optionally screenshots of the menu.
+1. Open a normal video. Open its gear menu, wait until animation ends, then touch and hold two fingers on the menu for about one second. A haptic tick indicates capture.
+2. Tap More within 25 seconds. Capture its menu.
+3. Tap Loop video once, observe whether the menu closes. If it closes, reopen gear > More. Capture the opposite state, then restore the original value.
+4. Optionally repeat with Ambient mode, but one switch is sufficient.
+5. Open Shorts and its More menu; capture the main menu. Select a non-destructive entry such as Quality; capture its submenu.
+6. Exit playback menus, enter YouTube Settings > Mirror Memory, then double-tap its search box with two fingers to export the combined TXT. Send the TXT and note whether Loop video closed the menu.
 
-Each manual capture snapshots visible hierarchy, controller types, native control states, matching Objective-C method/ivar signatures and object classes, plus an opt-in 25-second trace of touch/event dispatch. No private getters are invoked and no raw user text, URLs or video identifiers are intentionally recorded. The probe does not alter native actions or insert any menu items. The trace is bounded; at most 12 snapshots and 650,000 characters. Restart YouTube to clear the session. The original mirror button and its long-press behavior remain intact.
+Captures inspect the visible dialog tree, native button/control states, known menu labels only, action-model arrays and linked objects, method/ivar signatures, declared boolean state, and bounded touch/action dispatch. No private method invocation, no intentional collection of video titles, URLs or video identifiers, no UI changes. The probe is limited to 12 manual snapshots, a 25-second trace after each snapshot (up to five touches and 60 dispatched actions), and 1,200,000 log characters. Restart YouTube to clear the session. Existing mirror button and memory functionality remain intact.

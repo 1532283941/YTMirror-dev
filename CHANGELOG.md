@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.68-probe
+
+- Fix window-root traversal; focus capture on the visible dialog, inspect action arrays and linked models, record known menu labels and declared boolean state. No UI insertion or playback changes.
+
 ## 0.4.67-probe
 
 - Opt-in playback menu runtime inspection; retain all 0.4.66 playback and memory behavior. No native menu insertion.
