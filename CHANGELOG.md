@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.72-probe
+
+- Add isolated opt-in switch lab, individually loading ABCSwitch, YTFormSwitchField and YTAutonavSwitch; LOTAnimatedSwitch metadata only until a valid animation model is verified. Inspect Elements renderer wrapper presence, upper-level candidate interfaces and live switch node topology. Keep menu insertion and real playback/memory behavior unchanged.
+
 ## 0.4.71-probe
 
 - Keep verified test action insertion unchanged. Add manually triggered read-only inspection of decoded Elements links, bounded structural model summaries, existing switch animation state and standalone switch/control candidates. No new constructor hooks, no switch insertion, no playback or memory changes.

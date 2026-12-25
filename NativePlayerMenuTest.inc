@@ -211,6 +211,7 @@ static id MirrorMenuTestSafelyAppend(id source,id responder,id original) {
     }
 }
 #include "NativePlayerMenuModels.inc"
+#include "NativePlayerElementRoute.inc"
 #include "NativePlayerSwitchProbe.inc"
 static BOOL MirrorMenuTestTraceActive(void) {
     return NSThread.isMainThread && MirrorMenuProbeArmedWindow &&
@@ -238,6 +239,7 @@ static void MirrorMenuTestTraceResult(SEL selector,id renderer,id entry,id respo
                 if(n++>=16) break;
                 MirrorMenuProbeAppend([NSString stringWithFormat:@"  renderer item %@ ",MirrorMenuProbeClass(item)]);
                 MirrorMenuProbeDescribeClass([item class]);
+                MirrorMenuElementRouteWrapper(item,n-1);
             }
         } else if(renderer) {
             MirrorMenuProbeDescribeClass([renderer class]);

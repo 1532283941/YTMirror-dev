@@ -16,7 +16,7 @@ static NSString *MirrorMenuProbeClass(id object) {
 }
 static void MirrorMenuProbeAppend(NSString *line) {
     if (!MirrorMenuProbeLog) MirrorMenuProbeLog = [NSMutableString stringWithString:
-        [NSString stringWithFormat:@"YTMirror 0.4.71-probe | %@ | iOS %@\n",
+        [NSString stringWithFormat:@"YTMirror 0.4.72-probe | %@ | iOS %@\n",
             [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion]];
     if (MirrorMenuProbeLog.length + line.length + 128 > MirrorMenuProbeLimit) {
         static BOOL truncated;
@@ -48,7 +48,7 @@ static BOOL MirrorMenuProbeRelevant(NSString *name) {
 static BOOL MirrorMenuProbeHostClass(Class cls) {
     NSString *name=NSStringFromClass(cls);
     return [name hasPrefix:@"YT"] || [name hasPrefix:@"GOO"] || [name hasPrefix:@"AS"] || [name hasPrefix:@"_AS"] ||
-        [name hasPrefix:@"ELM"] || [name hasPrefix:@"GMD"] || [name hasPrefix:@"MDC"] || [name hasPrefix:@"LOT"];
+        [name hasPrefix:@"ELM"] || [name hasPrefix:@"GMD"] || [name hasPrefix:@"MDC"] || [name hasPrefix:@"LOT"] || [name isEqualToString:@"ABCSwitch"];
 }
 static void MirrorMenuProbeDescribeClass(Class cls) {
     if (!cls || !MirrorMenuProbeHostClass(cls)) return;
@@ -259,6 +259,7 @@ static NSUInteger MirrorMenuProbeViewTree(UIWindow *window,UIView *dialog) {
 }
 static void MirrorMenuTestDescribeTargetSchemas(void);
 static void MirrorMenuSwitchInventory(void);
+static void MirrorMenuElementRouteInventory(void);
 static void MirrorMenuSwitchSnapshot(UIView *dialog);
 static void MirrorMenuProbeSnapshot(UIWindow *window) {
     if (!window || MirrorMenuProbeSnapshots>=12) return;
@@ -276,6 +277,7 @@ static void MirrorMenuProbeSnapshot(UIWindow *window) {
         else if(MirrorMenuProbeSnapshots==1) MirrorMenuProbeAppend([NSString stringWithFormat:@"CLASS absent %@",name]);
     }
     MirrorMenuTestDescribeTargetSchemas();
+    MirrorMenuElementRouteInventory();
     MirrorMenuSwitchInventory();
     UIWindow *captureWindow=window;
     UIView *dialog=MirrorMenuProbeFindDialog(window);
@@ -323,9 +325,11 @@ static void MirrorMenuProbeObserveTouch(UIEvent *event) {
     }
 }
 #include "NativePlayerMenuTest.inc"
+#include "NativeSwitchControlLab.inc"
 @interface YTMirrorMenuProbeGesture : NSObject <UIGestureRecognizerDelegate>
 - (void)capture:(UILongPressGestureRecognizer *)gesture;
 - (void)exportLog:(UITapGestureRecognizer *)gesture;
+- (void)openLab:(UITapGestureRecognizer *)gesture;
 @end
 @implementation YTMirrorMenuProbeGesture
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
@@ -339,6 +343,9 @@ static void MirrorMenuProbeObserveTouch(UIEvent *event) {
         UIImpactFeedbackGenerator *feedback=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
         [feedback impactOccurred];
     } @catch (__unused NSException *error) { MirrorMenuProbeAppend(@"Snapshot interrupted"); }
+}
+- (void)openLab:(UITapGestureRecognizer *)gesture {
+    if(gesture.state==UIGestureRecognizerStateRecognized)MirrorMenuShowSwitchLab(gesture.view);
 }
 - (void)exportLog:(UITapGestureRecognizer *)gesture {
     if (gesture.state!=UIGestureRecognizerStateRecognized) return;
@@ -379,6 +386,9 @@ static void MirrorMenuProbeAttachExport(UIView *box) {
     UITapGestureRecognizer *gesture=[[UITapGestureRecognizer alloc] initWithTarget:MirrorMenuProbeTarget() action:@selector(exportLog:)];
     gesture.numberOfTouchesRequired=2;gesture.numberOfTapsRequired=2;
     gesture.cancelsTouchesInView=YES;gesture.delaysTouchesBegan=NO;gesture.delaysTouchesEnded=NO;
+    UITapGestureRecognizer *lab=[[UITapGestureRecognizer alloc] initWithTarget:MirrorMenuProbeTarget() action:@selector(openLab:)];
+    lab.numberOfTouchesRequired=2;lab.numberOfTapsRequired=3;lab.cancelsTouchesInView=YES;
+    [box addGestureRecognizer:lab];[gesture requireGestureRecognizerToFail:lab];
     [box addGestureRecognizer:gesture];
     objc_setAssociatedObject(box,&MirrorMenuProbeExportKey,gesture,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }

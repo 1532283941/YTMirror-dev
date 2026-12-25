@@ -1,17 +1,17 @@
-# Player-menu switch probe (0.4.71-probe)
+# Player-menu switch probe (0.4.72-probe)
 
-Development only. The successful 0.4.70-dev native test row is unchanged. Its local test state is independent of video mirroring and memory. No actual switch is inserted.
+Development only. The successful 0.4.70-dev test row and local test behavior are unchanged. No real mirror/memory changes, no actual switch insertion.
 
-1. On a regular video playback screen, before opening any menu, long-press with two fingers to arm the factory trace for 25 seconds.
-2. Open the gear menu. With the menu visible, long-press with two fingers to capture the primary menu. Confirm that the test row still appears.
-3. Tap More. Long-press with two fingers in More to capture the native switches. Note the loop video switch state. Tap that existing switch, reopen gear > More, then long-press with two fingers again to capture the opposite state. Restore the original setting.
-4. In Shorts, arm on the playback screen again, open its menu and long-press with two fingers in the menu. Confirm the test row still appears. Tap it and verify dismissal.
-5. Close the menu and export the TXT via YouTube Settings > Mirror Memory > two-finger double-tap on the search box. No History visit is required.
+A. Standalone switch lab
+1. YouTube Settings > Mirror Memory. Two-finger triple-tap the search box. The development-only Switch probe page opens. Double-tap remains log export, with a short delay to distinguish triple-tap.
+2. Load each sample individually, starting with ABCSwitch. Test direct tapping, On, Off, and Read. Note whether the icon changes, animations, size and event counts. Repeat with YTFormSwitchField and YTAutonavSwitch. The latter is only a comparison sample.
+3. LOTAnimatedSwitch is metadata-only; no animation model has yet been independently established. It is expected not to display.
+4. Done returns to Mirror Memory. If convenient, change the YouTube theme, return to the lab and repeat. No forced theme or custom painting.
 
-New diagnostics:
-- Native action factory's existing element view and decoded ELMElement links, when exposed through verified object ivars and getters.
-- A bounded summary of structural field names and boolean state values; only topology and types, never raw model payloads, user text, commands or animation asset content.
-- Visible menu rows and native animated switch components, geometry, supported animation progress/duration and playing state.
-- Runtime metadata for potential independently usable switch controls and Elements builders/parsers. Class existence does not establish reusability.
+B. Elements route
+1. Open a regular video, two-finger long-press playback, open gear and two-finger long-press in the menu.
+2. Open More, two-finger long-press. Toggle Loop video, reopen gear > More, two-finger long-press again. Restore the original setting.
+3. Shorts: test automatic test row insertion and capture its menu. Tap test row to confirm dismissal.
+4. Export from Mirror Memory with two-finger double-tap search box. No History visit needed.
 
-Inspection only runs on a manual capture or while the existing manual trace window is armed. No new constructor hooks, timer, periodic scan, menu mutation or actual switch behavior is added. Existing test insertion remains automatic.
+New structural diagnostics capture present menu wrapper field types, upper-level candidate class/method signatures, and the already-rendered Elements switch node tree and linked model/state types. No new global hooks, no construction or mutation of Elements data, no copying or exporting native assets, arbitrary text or command payloads. The standalone lab uses local test data and only creates candidate views on explicit Load.

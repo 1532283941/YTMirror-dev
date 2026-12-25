@@ -221,7 +221,7 @@ static void MirrorMenuSwitchSnapshot(UIView *dialog) {
             id view=MirrorMenuTestRead(row,"_elementView");
             if([view isKindOfClass:UIView.class]) MirrorMenuSwitchInspectView(view,[NSString stringWithFormat:@"visible row %lu",(unsigned long)position]);
             NSMutableArray<UIView *> *children=[NSMutableArray arrayWithArray:row.subviews];
-            NSUInteger examined=0;
+            NSUInteger examined=0;BOOL containsSwitch=NO;
             while(children.count && examined++<90) {
                 UIView *v=children.lastObject;[children removeLastObject];
                 if(v.hidden || v.alpha<0.01) continue;
@@ -231,11 +231,12 @@ static void MirrorMenuSwitchSnapshot(UIView *dialog) {
                 if(v!=view && ([name isEqualToString:@"ELMView"] || [name isEqualToString:@"YTELMView"]))
                     MirrorMenuSwitchInspectView(v,[NSString stringWithFormat:@"row %lu descendant",(unsigned long)position]);
                 if([name isEqualToString:@"ELMAnimatedVectorViewObjC"] || [name isEqualToString:@"LOTAnimationView"])
-                    MirrorMenuSwitchAnimation(v,position);
+                    {containsSwitch=YES;MirrorMenuSwitchAnimation(v,position);}
                 else if([v isKindOfClass:UISwitch.class])
                     MirrorMenuProbeAppend([NSString stringWithFormat:@"SWITCH UIControl row=%lu class=%@ on=%d",(unsigned long)position,name,((UISwitch *)v).on]);
                 [children addObjectsFromArray:v.subviews];
             }
+            if(containsSwitch && [view isKindOfClass:UIView.class])MirrorMenuElementRouteNodes(view,position);
         } @catch(__unused NSException *error) {MirrorMenuProbeAppend(@"SWITCH row inspection interrupted");}
     }
 }
