@@ -21,7 +21,7 @@ static BOOL MirrorAttachProbeReadOn(id control,BOOL *on){
     long long value=0;if(!MirrorMenuTestScalar(control,@"isOn",&value))return NO;
     *on=value!=0;return YES;
 }
-@interface YTMirrorMenuSwitchRelay : NSObject
+@interface YTMirrorMenuSwitchRelay : NSObject <UIGestureRecognizerDelegate>
 @property(nonatomic,weak) UIButton *row;
 @property(nonatomic,weak) UIControl *control;
 @property(nonatomic) NSUInteger kind;
@@ -30,6 +30,7 @@ static BOOL MirrorAttachProbeReadOn(id control,BOOL *on){
 @property(nonatomic) BOOL handled;
 - (void)changed;
 - (void)rowTapped;
+- (void)formTitleTapped:(UITapGestureRecognizer *)gesture;
 @end
 @implementation YTMirrorMenuSwitchRelay
 - (void)changed{
@@ -37,12 +38,31 @@ static BOOL MirrorAttachProbeReadOn(id control,BOOL *on){
     BOOL on=NO;
     if(!MirrorAttachProbeReadOn(self.control,&on))return;
     MirrorAttachProbeStates[self.kind-1][self.variant]=on;
+    BOOL alreadyPending=self.direct;
+    // Native dialog callbacks can run after sendActions returns. Keep this source
+    // marker for the entire lifetime of this row, until its callback consumes it.
     self.direct=YES;
-    MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH direct %@ mode=%lu on=%d rowTargets=%lu",MirrorAttachProbeName(self.variant),(unsigned long)self.kind,on,(unsigned long)self.row.allTargets.count]);
-    // Use the existing native dialog target, not an independent dismissal.
+    MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH direct %@ mode=%lu on=%d rowTargets=%lu pending=%d",
+        MirrorAttachProbeName(self.variant),(unsigned long)self.kind,on,(unsigned long)self.row.allTargets.count,alreadyPending]);
+    if(!alreadyPending){
+        if(self.row.window && self.row.allTargets.count)
+            [self.row sendActionsForControlEvents:UIControlEventTouchUpInside];
+        else self.direct=NO;
+    }
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch{
+    UIControl *control=self.control;
+    if(!control || !gesture.view)return NO;
+    for(UIView *v=touch.view;v;v=v.superview)if(v==control)return NO;
+    CGPoint point=[touch locationInView:control];
+    if(CGRectContainsPoint(control.bounds,point) || [control pointInside:point withEvent:nil])return NO;
+    return YES;
+}
+- (void)formTitleTapped:(UITapGestureRecognizer *)gesture{
+    if(gesture.state!=UIGestureRecognizerStateRecognized || self.handled || self.direct)return;
+    MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH form title mode=%lu rowTargets=%lu",(unsigned long)self.kind,(unsigned long)self.row.allTargets.count]);
     if(self.row.window && self.row.allTargets.count)
         [self.row sendActionsForControlEvents:UIControlEventTouchUpInside];
-    self.direct=NO;
 }
 - (void)rowTapped{
     if(self.handled)return;self.handled=YES;
@@ -99,6 +119,9 @@ static id MirrorAttachProbeControlAction(NSUInteger kind,NSUInteger variant){
         SEL bind=NSSelectorFromString(@"setToggleTarget:action:");
         if(!MirrorMenuTestMethodMatches(class_getInstanceMethod(cls,bind),'v',"@:"))return nil;
         ((void(*)(id,SEL,id,SEL))objc_msgSend)(sample,bind,relay,@selector(changed));
+        UITapGestureRecognizer *titleTap=[[UITapGestureRecognizer alloc]initWithTarget:relay action:@selector(formTitleTapped:)];
+        titleTap.delegate=relay;titleTap.cancelsTouchesInView=YES;titleTap.delaysTouchesBegan=NO;titleTap.delaysTouchesEnded=NO;
+        [sample addGestureRecognizer:titleTap];
     }else [control addTarget:relay action:@selector(changed) forControlEvents:UIControlEventValueChanged];
     sample.translatesAutoresizingMaskIntoConstraints=NO;[row addSubview:sample];
     CGSize size=sample.intrinsicContentSize;
@@ -161,6 +184,43 @@ static id MirrorAttachProbeText(id model,id field,NSString *text){
     MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH renderer title not constructed class=%@",NSStringFromClass(cls)]);
     return nil;
 }
+// Factory button is a detached local specimen, not an existing host menu item.
+// Log its target/selector structure, then remove all factory-created invocations
+// so we never exercise a service endpoint or entity callback in the renderer test.
+static BOOL MirrorAttachProbeClearRendererTargets(UIButton *button,UIControl *__autoreleasing *foundSwitch) {
+    if(!button || button.window || button.superview){MirrorMenuProbeAppend(@"ATTACH renderer not detached; unavailable");return NO;}
+    NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:button];
+    Class abc=NSClassFromString(@"ABCSwitch");NSUInteger visited=0;
+    while(queue.count && visited++<64){
+        UIView *v=queue.firstObject;[queue removeObjectAtIndex:0];
+        MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH renderer view=%@ gestures=%lu",MirrorMenuProbeClass(v),(unsigned long)v.gestureRecognizers.count]);
+        if([v isKindOfClass:UIControl.class]){
+            UIControl *c=(UIControl *)v;UIControlEvents events=c.allControlEvents;
+            for(id target in c.allTargets){
+                BOOL responderChain=target==NSNull.null;
+                for(NSUInteger bit=0;bit<32;bit++){
+                    UIControlEvents event=(UIControlEvents)(1UL<<bit);if(!(events&event))continue;
+                    NSArray *actions=[c actionsForTarget:responderChain?nil:target forControlEvent:event];
+                    if(actions.count)MirrorMenuProbeAppend([NSString stringWithFormat:@"  ATTACH renderer target=%@ event=%lu selectors=%@",
+                        responderChain?@"responder chain":MirrorMenuProbeClass(target),(unsigned long)event,[actions componentsJoinedByString:@","]]);
+                }
+            }
+            [c removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
+            if(c.allTargets.count || c.allControlEvents){MirrorMenuProbeAppend(@"ATTACH renderer target cleanup incomplete");return NO;}
+            if(c!=button && ((abc && [c isKindOfClass:abc]) || [c isKindOfClass:UISwitch.class])){
+                if(*foundSwitch && *foundSwitch!=c){MirrorMenuProbeAppend(@"ATTACH renderer multiple switches; unavailable");return NO;}
+                *foundSwitch=c;MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH renderer native switch=%@",MirrorMenuProbeClass(c)]);
+            }
+        }
+        // Existing gestures may have been wired to the factory's original action.
+        // Do not carry them into a local-only test. The native presenter can attach
+        // its standard row gestures again when presenting the replacement action.
+        for(UIGestureRecognizer *g in v.gestureRecognizers.copy)[v removeGestureRecognizer:g];
+        [queue addObjectsFromArray:v.subviews];
+    }
+    if(queue.count){MirrorMenuProbeAppend(@"ATTACH renderer audit exceeded view bound");return NO;}
+    return YES;
+}
 static id MirrorAttachProbeRendererAction(id menu,id entry,id responder,NSUInteger kind){
     Class cls=NSClassFromString(@"YTIToggleMenuServiceItemRenderer");
     id model=MirrorAttachProbeMessage(cls);if(!model){MirrorMenuProbeAppend(@"ATTACH renderer message unavailable");return nil;}
@@ -179,19 +239,40 @@ static id MirrorAttachProbeRendererAction(id menu,id entry,id responder,NSUInteg
     if(![action isKindOfClass:actionClass]){MirrorMenuProbeAppend(@"ATTACH renderer factory returned no action");return nil;}
     id button=MirrorMenuTestRead(action,"_button");
     if(![button isKindOfClass:UIButton.class])return nil;
-    // Never present a factory-generated callback or any existing button target.
-    if(((UIButton *)button).allTargets.count){MirrorMenuProbeAppend(@"ATTACH renderer has pre-existing button targets; not presented");return nil;}
-    NSUInteger abi=MirrorMenuTestInspectHandler(MirrorMenuTestRead(action,"_handler"));
-    SEL setHandler=NSSelectorFromString(@"setHandler:"),dismiss=NSSelectorFromString(@"setShouldDismissOnAction:");
-    if(!abi || !MirrorMenuTestMethodMatches(class_getInstanceMethod(actionClass,setHandler),'v',"@") ||
-       !MirrorMenuTestMethodMatches(class_getInstanceMethod(actionClass,dismiss),'v',"B"))return nil;
-    YTMirrorMenuSwitchRelay *relay=[YTMirrorMenuSwitchRelay new];relay.kind=kind;relay.variant=4;relay.row=button;
-    id handler=nil; if(abi==1)handler=[^ { [relay rowTapped]; } copy];else handler=[^(__unused id a){[relay rowTapped];} copy];
-    ((void(*)(id,SEL,id))objc_msgSend)(action,setHandler,handler);
-    if(MirrorMenuTestRead(action,"_handler")!=handler){MirrorMenuProbeAppend(@"ATTACH renderer local handler verification failed");return nil;}
-    ((void(*)(id,SEL,BOOL))objc_msgSend)(action,dismiss,YES);
-    objc_setAssociatedObject(action,&MirrorMenuTestAttachedKey,@(kind),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH renderer prepared row=%@ local callback installed",MirrorMenuProbeClass(button)]);
+    MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH renderer factory row=%@ targets=%lu",MirrorMenuProbeClass(button),(unsigned long)((UIButton *)button).allTargets.count]);
+    // Rewrap the detached factory button using the native action factory. Keep
+    // the original action/handler unexecuted; do not forward any service callback.
+    UIControl *localSwitch=nil;
+    if(!MirrorAttachProbeClearRendererTargets(button,&localSwitch))return nil;
+    long long style=0;
+    SEL wrap=NSSelectorFromString(@"actionWithButton:style:handler:"),dismiss=NSSelectorFromString(@"setShouldDismissOnAction:");
+    if(!MirrorMenuTestScalar(action,@"style",&style) ||
+       !MirrorMenuTestMethodMatches(class_getClassMethod(actionClass,wrap),'@',"@q@") ||
+       !MirrorMenuTestMethodMatches(class_getInstanceMethod(actionClass,dismiss),'v',"B")){
+        MirrorMenuProbeAppend(@"ATTACH renderer safe wrapper API unavailable");return nil;
+    }
+    YTMirrorMenuSwitchRelay *relay=[YTMirrorMenuSwitchRelay new];relay.kind=kind;relay.variant=4;relay.row=button;relay.control=localSwitch;
+    void (^handler)(id)=[^(__unused id a){[relay rowTapped];} copy];
+    id localAction=((id(*)(id,SEL,id,NSInteger,id))objc_msgSend)(actionClass,wrap,button,(NSInteger)style,handler);
+    if(![localAction isKindOfClass:actionClass] || MirrorMenuTestRead(localAction,"_button")!=button ||
+       MirrorMenuTestRead(localAction,"_handler")!=handler ||
+       MirrorMenuTestInspectHandler(MirrorMenuTestRead(localAction,"_handler"))!=2){
+        MirrorMenuProbeAppend(@"ATTACH renderer local wrapper verification failed");return nil;
+    }
+    // Audit again if the wrapper added handlers of its own; only the presenter
+    // may wire this detached row later. The local action is the single callback.
+    UIControl *verifiedSwitch=nil;
+    if(!MirrorAttachProbeClearRendererTargets(button,&verifiedSwitch) || verifiedSwitch!=localSwitch)return nil;
+    if(localSwitch){
+        if(!MirrorAttachProbeSetOn(localSwitch,state,NO))return nil;
+        [localSwitch addTarget:relay action:@selector(changed) forControlEvents:UIControlEventValueChanged];
+    }
+    ((void(*)(id,SEL,BOOL))objc_msgSend)(localAction,dismiss,YES);
+    objc_setAssociatedObject(localAction,&MirrorMenuTestAttachedKey,@(kind),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(button,&MirrorAttachProbeRelayKey,relay,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    MirrorMenuProbeAppend([NSString stringWithFormat:@"ATTACH renderer prepared row=%@ local switch=%@ local callback installed",
+        MirrorMenuProbeClass(button),MirrorMenuProbeClass(localSwitch)]);
+    action=localAction;
     return action;
 }
 static id MirrorAttachProbeMake(id menu,id entry,id responder,NSUInteger kind){
