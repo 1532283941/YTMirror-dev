@@ -1,4 +1,4 @@
-# Player menu and Elements upstream probe (0.4.75-probe)
+# Player menu and Elements upstream probe (0.4.76-probe)
 
 Development only. The three independent host switch tests, detached toggle-renderer experiment and switch lab have been removed from this build. The previous build remains a separate fallback. Original local control row and one UIKit UISwitch test are automatically appended to verified primary menus only. Both have separate normal and Shorts local state, reset on restart. No playback or memory changes. UIKit uses default colors and intrinsic size.
 

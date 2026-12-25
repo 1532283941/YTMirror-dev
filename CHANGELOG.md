@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.76-probe
+
+- Restore the two accidentally emptied menu test and switch probe source files from 0.4.74, reapply the 0.4.75 UIKit and Elements changes, and validate the include tree and required function definitions. No feature or interaction changes.
+
 ## 0.4.75-probe
 
 - Replace the independent host-switch and detached renderer candidates with a single UIKit UISwitch test. Keep the original control row, independent per-player test state, and native menu dispatch. Focus manually armed diagnostics on the player overflow menu builder/controller/helper, root menu presentation and Elements model/view route. No real mirror or memory changes.
