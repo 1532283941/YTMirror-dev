@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.71-probe
+
+- Keep verified test action insertion unchanged. Add manually triggered read-only inspection of decoded Elements links, bounded structural model summaries, existing switch animation state and standalone switch/control candidates. No new constructor hooks, no switch insertion, no playback or memory changes.
+
 ## 0.4.70-dev
 
 - Append a local test action while the verified native menu action array is generated. Single-use gear provenance and Shorts row markers replace fixed counts. Remove manual three-finger insertion. Add opt-in protobuf schema and elementData structural inspection. Existing playback and memory logic unchanged.

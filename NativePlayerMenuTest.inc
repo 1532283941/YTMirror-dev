@@ -211,6 +211,7 @@ static id MirrorMenuTestSafelyAppend(id source,id responder,id original) {
     }
 }
 #include "NativePlayerMenuModels.inc"
+#include "NativePlayerSwitchProbe.inc"
 static BOOL MirrorMenuTestTraceActive(void) {
     return NSThread.isMainThread && MirrorMenuProbeArmedWindow &&
         MirrorMenuProbeUntil>CFAbsoluteTimeGetCurrent() && MirrorMenuProbeFactoryCalls<65;
@@ -247,6 +248,7 @@ static void MirrorMenuTestTraceResult(SEL selector,id renderer,id entry,id respo
             id button=MirrorMenuTestRead(result,"_button");
             MirrorMenuProbeAppend([NSString stringWithFormat:@"  FACTORY button=%@ #%p",MirrorMenuProbeClass(button),(__bridge void *)button]);
             MirrorMenuTestInspectHandler(MirrorMenuTestRead(result,"_handler"));
+            MirrorMenuSwitchInspectAction(result);
         }
     } @catch(__unused NSException *error) {MirrorMenuProbeAppend(@"Factory inspection interrupted");}
 }

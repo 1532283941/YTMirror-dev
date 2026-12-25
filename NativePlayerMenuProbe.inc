@@ -16,7 +16,7 @@ static NSString *MirrorMenuProbeClass(id object) {
 }
 static void MirrorMenuProbeAppend(NSString *line) {
     if (!MirrorMenuProbeLog) MirrorMenuProbeLog = [NSMutableString stringWithString:
-        [NSString stringWithFormat:@"YTMirror 0.4.70-dev | %@ | iOS %@\n",
+        [NSString stringWithFormat:@"YTMirror 0.4.71-probe | %@ | iOS %@\n",
             [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion]];
     if (MirrorMenuProbeLog.length + line.length + 128 > MirrorMenuProbeLimit) {
         static BOOL truncated;
@@ -30,7 +30,7 @@ static BOOL MirrorMenuProbeFocusedClass(Class cls) {
     NSString *n=NSStringFromClass(cls).lowercaseString;
     for (NSString *part in @[@"actionsheet",@"dialogview",@"menuitem",@"menucontroller",@"defaultsheet",
         @"bottomsheet",@"toggle",@"switch",@"showactionsheet",@"listoption",@"elmpbbutton",
-        @"elmpbtoggle",@"elmpbaction",@"elmview",@"animatedvector",@"lotanimation"]) {
+        @"elmpbtoggle",@"elmpbaction",@"elmview",@"elmelement",@"elmcomponent",@"animatedvector",@"lotanimation"]) {
         if ([n containsString:part]) return YES;
     }
     return NO;
@@ -48,7 +48,7 @@ static BOOL MirrorMenuProbeRelevant(NSString *name) {
 static BOOL MirrorMenuProbeHostClass(Class cls) {
     NSString *name=NSStringFromClass(cls);
     return [name hasPrefix:@"YT"] || [name hasPrefix:@"GOO"] || [name hasPrefix:@"AS"] || [name hasPrefix:@"_AS"] ||
-        [name hasPrefix:@"ELM"] || [name hasPrefix:@"GMD"];
+        [name hasPrefix:@"ELM"] || [name hasPrefix:@"GMD"] || [name hasPrefix:@"MDC"] || [name hasPrefix:@"LOT"];
 }
 static void MirrorMenuProbeDescribeClass(Class cls) {
     if (!cls || !MirrorMenuProbeHostClass(cls)) return;
@@ -258,6 +258,8 @@ static NSUInteger MirrorMenuProbeViewTree(UIWindow *window,UIView *dialog) {
     return visited;
 }
 static void MirrorMenuTestDescribeTargetSchemas(void);
+static void MirrorMenuSwitchInventory(void);
+static void MirrorMenuSwitchSnapshot(UIView *dialog);
 static void MirrorMenuProbeSnapshot(UIWindow *window) {
     if (!window || MirrorMenuProbeSnapshots>=12) return;
     MirrorMenuProbeSnapshots++;
@@ -274,6 +276,7 @@ static void MirrorMenuProbeSnapshot(UIWindow *window) {
         else if(MirrorMenuProbeSnapshots==1) MirrorMenuProbeAppend([NSString stringWithFormat:@"CLASS absent %@",name]);
     }
     MirrorMenuTestDescribeTargetSchemas();
+    MirrorMenuSwitchInventory();
     UIWindow *captureWindow=window;
     UIView *dialog=MirrorMenuProbeFindDialog(window);
     if(!dialog) {
@@ -291,6 +294,8 @@ static void MirrorMenuProbeSnapshot(UIWindow *window) {
         MirrorMenuProbeTouches=0;MirrorMenuProbeActions=0;MirrorMenuProbeFactoryCalls=0;MirrorMenuProbeArmedWindow=window;MirrorMenuProbeUntil=CFAbsoluteTimeGetCurrent()+25;
         return;
     }
+    @try { MirrorMenuSwitchSnapshot(dialog); }
+    @catch (__unused NSException *error) { MirrorMenuProbeAppend(@"Switch-target snapshot interrupted"); }
     @try { MirrorMenuProbeController(captureWindow.rootViewController,0); }
     @catch (__unused NSException *error) { MirrorMenuProbeAppend(@"Controller inspection interrupted"); }
     // Always attempt the visible tree even if a specific private model was unavailable.
