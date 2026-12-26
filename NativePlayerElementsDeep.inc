@@ -1,4 +1,9 @@
 // Development-only diagnostics. No payload bytes, commands, or private model mutation.
+static void MirrorMenuFocusArm(void);
+static void MirrorMenuFocusRememberKey(id key);
+static BOOL MirrorMenuFocusKey(id key);
+static void MirrorMenuFocusObserveStore(id store,NSUInteger depth);
+static void MirrorMenuFocusContext(id component,NSString *origin);
 static NSMutableSet<NSString *> *MirrorMenuDeepClasses, *MirrorMenuDeepProtocols, *MirrorMenuDeepHooks, *MirrorMenuDeepStores;
 static NSMapTable *MirrorMenuDeepComponents;
 static NSUInteger MirrorMenuDeepStateDepth, MirrorMenuDeepTapDepth, MirrorMenuDeepEvents[3], MirrorMenuDeepLinks;
@@ -8,7 +13,7 @@ static BOOL MirrorMenuDeepEvent(unsigned route) {
     MirrorMenuDeepEvents[route]++;return YES;
 }
 static void MirrorMenuDeepProtocol(Protocol *p,NSUInteger depth) {
-    if(!p || depth>2 || MirrorMenuDeepProtocols.count>=30)return;
+    if(!p || depth>2 || MirrorMenuDeepProtocols.count>=36)return;
     NSString *name=NSStringFromProtocol(p);
     if([MirrorMenuDeepProtocols containsObject:name])return;
     [MirrorMenuDeepProtocols addObject:name];
@@ -26,7 +31,7 @@ static void MirrorMenuDeepProtocol(Protocol *p,NSUInteger depth) {
     free(parents);
 }
 static void MirrorMenuDeepInventory(Class cls) {
-    if(!cls || MirrorMenuDeepClasses.count>=24)return;
+    if(!cls || MirrorMenuDeepClasses.count>=36)return;
     NSString *name=NSStringFromClass(cls);
     if([MirrorMenuDeepClasses containsObject:name])return;
     [MirrorMenuDeepClasses addObject:name];
@@ -69,7 +74,9 @@ static BOOL MirrorMenuDeepOnce(Class cls,SEL sel) {
     [MirrorMenuDeepHooks addObject:k];return YES;
 }
 static void MirrorMenuDeepStoreEvent(id self,NSString *name,id a,id b,id c) {
-    if(!MirrorMenuUpstreamActive() || !MirrorMenuDeepStateDepth || !MirrorMenuDeepEvent(0))return;
+    if(!MirrorMenuUpstreamActive() || !MirrorMenuDeepStateDepth)return;
+    if([name isEqualToString:@"setBytes:forKey:"])MirrorMenuFocusRememberKey(b);
+    if(!MirrorMenuDeepEvent(0))return;
     @try{MirrorMenuProbeAppend([NSString stringWithFormat:@"DEEP STORE CALL %@ %@ state=%@ | A %@ | B %@ | C %@",
         MirrorMenuProbeClass(self),name,MirrorMenuDeepStateKey,MirrorMenuDeepValue(a),MirrorMenuDeepValue(b),MirrorMenuDeepValue(c)]);}
     @catch(__unused NSException *error){}
@@ -94,6 +101,7 @@ static void MirrorMenuDeepStoreHooks(Class cls) {
 }
 static void MirrorMenuDeepStore(id store) {
     if(!store)return;
+    MirrorMenuFocusObserveStore(store,0);
     Class cls=[store class];NSString *storeClass=NSStringFromClass(cls);BOOL fresh=![MirrorMenuDeepStores containsObject:storeClass];if(!fresh)return;[MirrorMenuDeepStores addObject:storeClass];
     MirrorMenuDeepInventory(cls);MirrorMenuDeepStoreHooks(cls);
     if(fresh)for(NSString *ivar in @[@"_byteStore",@"_store",@"_runtimeConfig",@"_storeDelegate",@"_observerRegistry"]){
@@ -129,6 +137,7 @@ static void MirrorMenuDeepTrack(id object,NSString *origin) {
         id uri=MirrorMenuTestGet(object,@"templateURI"),key=MirrorMenuTestGet(object,@"key");
         MirrorMenuProbeAppend([NSString stringWithFormat:@"DEEP COMPONENT %@ origin=%@ class=%@ template=%@ key=%@",token,origin,MirrorMenuProbeClass(object),MirrorMenuDeepValue(uri),MirrorMenuDeepValue(key)]);
         MirrorMenuDeepInventory([object class]);
+        MirrorMenuFocusContext(object,origin);
     }@catch(__unused NSException *error){}
 }
 static void MirrorMenuDeepInstallComponent(void) {
@@ -138,7 +147,7 @@ static void MirrorMenuDeepInstallComponent(void) {
     if(cls && MirrorMenuDeepOwn(cls,sel) && MirrorMenuDeepExactObjects(m,"v",3) && MirrorMenuDeepOnce(cls,sel)){
         IMP original=method_getImplementation(m);
         IMP hook=imp_implementationWithBlock(^(id self,id key,id previous,id next){
-            if(MirrorMenuUpstreamActive() && (MirrorMenuDeepStateDepth || MirrorMenuDeepTracked(self)) && MirrorMenuDeepEvent(0))@try{
+            if(MirrorMenuUpstreamActive() && (MirrorMenuDeepStateDepth || MirrorMenuDeepTracked(self) || MirrorMenuFocusKey(key)) && MirrorMenuDeepEvent(0))@try{
                 MirrorMenuProbeAppend([NSString stringWithFormat:@"DEEP STORE NOTIFY component=%@ state=%@ key=%@ previous=%@ next=%@",
                     [MirrorMenuDeepComponents objectForKey:self]?:@"unmapped",MirrorMenuDeepStateKey,MirrorMenuDeepValue(key),MirrorMenuDeepValue(previous),MirrorMenuDeepValue(next)]);
             }@catch(__unused NSException *error){}
@@ -225,36 +234,18 @@ static BOOL MirrorMenuDeepTouchBegin(UIWindow *window,UIEvent *event) {
 static void MirrorMenuDeepTouchEnd(BOOL entered) {
     if(entered && MirrorMenuDeepTapDepth)MirrorMenuDeepTapDepth--;
 }
-static void MirrorMenuDeepInstallFactory(void) {
-    Class cls=NSClassFromString(@"ELMNodeFactory");
-    SEL sel=NSSelectorFromString(@"nodeWithElement:materializationContext:");
-    Method m=class_getInstanceMethod(cls,sel);
-    if(!cls || !MirrorMenuDeepOwn(cls,sel) || !m || method_getNumberOfArguments(m)!=4)return;
-    char *r=method_copyReturnType(m),*a=method_copyArgumentType(m,2),*b=method_copyArgumentType(m,3);
-    BOOL valid=r && a && b && !strcmp(r,"@") && !strcmp(a,"@") && (!strcmp(b,"^v") || !strcmp(b,"r^v"));
-    free(r);free(a);free(b);
-    if(!valid){MirrorMenuProbeAppend(@"DEEP node factory exact pointer ABI not confirmed; metadata only");return;}
-    if(!MirrorMenuDeepOnce(cls,sel))return;
-    IMP original=method_getImplementation(m);
-    IMP hook=imp_implementationWithBlock(^id(id self,id element,const void *context){
-        id result=((id(*)(id,SEL,id,const void *))original)(self,sel,element,context);
-        if(MirrorMenuUpstreamActive() && MirrorMenuUpstreamMaterializationDepth && MirrorMenuDeepEvent(1))@try{
-            MirrorMenuProbeAppend([NSString stringWithFormat:@"DEEP NODE FACTORY element=%@ result=%@ contextPresent=%d",MirrorMenuProbeClass(element),MirrorMenuProbeClass(result),context!=NULL]);
-        }@catch(__unused NSException *error){}
-        return result;
-    });
-    InstallHook(cls,sel,m,hook);MirrorMenuProbeAppend(@"DEEP installed factory-scoped node generation");
-}
+#include "NativePlayerElementsFocused.inc"
 static void MirrorMenuDeepArm(void) {
     memset(MirrorMenuDeepEvents,0,sizeof(MirrorMenuDeepEvents));
-    if(MirrorMenuDeepClasses)return;
+    if(MirrorMenuDeepClasses){MirrorMenuFocusArm();return;}
     MirrorMenuDeepClasses=[NSMutableSet set];MirrorMenuDeepProtocols=[NSMutableSet set];MirrorMenuDeepHooks=[NSMutableSet set];MirrorMenuDeepStores=[NSMutableSet set];
     MirrorMenuDeepComponents=[NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory|NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
+    MirrorMenuFocusArm();
     for(NSString *name in @[@"YTELMStoreImpl",@"ELMComponent",@"ELMNodeController",@"ELMNodeFactory",@"ELMTouchCommandPropertiesHandler",@"ELMCommandContext",@"ELMCommandResolverProxy",@"ELMPBShowActionSheetCommand",@"ELMPBUpdateActionSheetCommand",@"YTIElementRenderer",@"YTIElementRendererCompatibilityOptions"]){
         Class cls=NSClassFromString(name);
         if(cls)MirrorMenuDeepInventory(cls);else MirrorMenuProbeAppend([@"DEEP absent " stringByAppendingString:name]);
     }
     MirrorMenuDeepProtocol(objc_getProtocol("ELMStore"),0);
     MirrorMenuDeepStoreHooks(NSClassFromString(@"YTELMStoreImpl"));
-    MirrorMenuDeepInstallComponent();MirrorMenuDeepInstallTap();MirrorMenuDeepInstallFactory();
+    MirrorMenuDeepInstallComponent();MirrorMenuDeepInstallTap(); // Node factory already verified in 0.4.78.
 }

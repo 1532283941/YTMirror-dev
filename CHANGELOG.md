@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.79-probe
+
+- Focus manually armed diagnostics on actual Store backing, reads and subscription dispatch, existing materialization context, and native command forwarding. Do not dereference C++ command pointers or mutate native Store data. Drop the already validated node factory event trace; preserve tested UIKit control, real mirror and memory behavior. Independent Store mutation deferred until ownership and construction are established.
+
 ## 0.4.78-probe
 
 - Deepen opt-in Elements discovery along three paths: renderer-to-component identity metadata, runtime Store method/property/protocol inventory and scoped notifications, and scoped native tap/command resolution. Preserve the tested UIKit switch and all real mirror/memory functionality. Never construct or modify Elements payloads or invoke host commands.
