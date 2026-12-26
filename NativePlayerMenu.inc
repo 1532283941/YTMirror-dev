@@ -1,5 +1,5 @@
 // Development integration: the previously verified action factory and UISwitch.
-// Own row content only; host menu presentation, native tap feedback and dismissal unchanged.
+// Use the action factory native title/image and system switch; native presentation and dismissal remain intact.
 #include <string.h>
 static char MirrorMenuActionKey,MirrorMenuRelayKey,MirrorMenuExportKey;
 static __weak UIView *MirrorMenuGear;
@@ -7,9 +7,9 @@ static CFAbsoluteTime MirrorMenuGearUntil;
 static NSMutableString *MirrorMenuLog;
 static void MirrorMenuLogEvent(NSString *line) {
     if(!NSThread.isMainThread)return;
-    if(!MirrorMenuLog)MirrorMenuLog=[NSMutableString stringWithFormat:@"YTMirror 0.4.81-dev | %@ | iOS %@\n",
+    if(!MirrorMenuLog)MirrorMenuLog=[NSMutableString stringWithFormat:@"YTMirror 0.4.82-dev | %@ | iOS %@\n",
         [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion];
-    if(MirrorMenuLog.length<64000)[MirrorMenuLog appendFormat:@"%@\n",line];
+    if(MirrorMenuLog.length<64000)[MirrorMenuLog appendFormat:@"%.3f %@\n",CACurrentMediaTime(),line];
 }
 static NSString *MirrorMenuClass(id value){return value?NSStringFromClass([value class]):@"nil";}
 static BOOL MirrorMenuABI(Method m,char result,const char *args){
@@ -100,12 +100,12 @@ static UIButton *MirrorMenuOldButton(UIView *player){
     YTMirrorBinding *binding=objc_getAssociatedObject(player,&BindingKey);
     return binding.button;
 }
-static BOOL MirrorMenuApply(UIView *player,YTMirrorSession *captured,NSUInteger operation,BOOL value){
-    if(!player.window || !captured.videoID.length || !NSThread.isMainThread)return NO;
+static BOOL MirrorMenuApply(UIView *player,YTMirrorSession *captured,NSString *expectedVideoID,NSUInteger operation,BOOL value){
+    if(!player.window || !expectedVideoID.length || !NSThread.isMainThread)return NO;
     UIViewController *controller=ControllerForPlayer(player);
     if(!controller)return NO;
     YTMirrorSession *state=ResolveSession(player,controller);
-    if(state!=captured || state.live || ![state.videoID isEqualToString:captured.videoID])return NO;
+    if(state!=captured || state.live || ![state.videoID isEqualToString:expectedVideoID])return NO;
     UIViewController *root=PlaybackShortsRoot(player,controller);
     if(root && ![CurrentVideo(controller) isEqualToString:VideoID(Get(root,@"activeReelPlaybackVideoID"))])return NO;
     UIButton *button=MirrorMenuOldButton(player);
@@ -127,76 +127,135 @@ static BOOL MirrorMenuApply(UIView *player,YTMirrorSession *captured,NSUInteger 
     MirrorSyncMemoryBadges();
     return YES;
 }
-// Content is ours; the native button remains the hit target and owns interaction feedback.
-@interface YTMirrorMenuContents : UIView
-@property(nonatomic,weak) UIButton *row;
-@property(nonatomic,weak) UISwitch *control;
-@property(nonatomic,strong) UILabel *caption;
-@property(nonatomic,strong) UIImageView *glyph;
-@property(nonatomic) NSUInteger mode;
-@property(nonatomic) BOOL reported;
-@end
-@implementation YTMirrorMenuContents
-- (void)layoutSubviews{
-    [super layoutSubviews];
-    UIButton *row=self.row;
-    if(!row)return;
-    row.titleLabel.hidden=YES;
-    row.imageView.hidden=YES;
-    UIColor *color=row.titleLabel.textColor?:row.currentTitleColor?:UIColor.whiteColor;
-    self.caption.textColor=color;self.glyph.tintColor=color;
-    CGFloat left=16,icon=24,gap=self.mode==1?12:20;
-    CGFloat width=CGRectGetWidth(self.bounds),height=CGRectGetHeight(self.bounds);
-    CGFloat switchWidth=self.control.intrinsicContentSize.width;
-    if(switchWidth<=0)switchWidth=52;
-    CGFloat right=MAX(left+icon+gap,width-16-switchWidth-12);
-    self.glyph.frame=CGRectMake(left,(height-icon)/2,icon,icon);
-    self.caption.frame=CGRectMake(left+icon+gap,0,MAX(0,right-left-icon-gap),height);
-    if(!self.reported && self.window && width>0 && height>0){
-        self.reported=YES;
-        MirrorMenuLogEvent([NSString stringWithFormat:@"LAYOUT mode=%lu row=%@ glyph=%@ title=%@ font=%.1f switch=%@",
-            (unsigned long)self.mode,NSStringFromCGRect(row.bounds),NSStringFromCGRect(self.glyph.frame),
-            NSStringFromCGRect(self.caption.frame),self.caption.font.pointSize,NSStringFromCGRect(self.control.frame)]);
-    }
-}
-@end
-
+// Work only with the native button's existing titleLabel and imageView. No visual copies.
 @interface YTMirrorMenuRelay : NSObject
 @property(nonatomic,weak) UIButton *row;
 @property(nonatomic,weak) UISwitch *control;
 @property(nonatomic,weak) UIView *player;
 @property(nonatomic,weak) YTMirrorSession *session;
+@property(nonatomic,copy) NSString *videoID;
 @property(nonatomic) NSUInteger operation;
+@property(nonatomic) NSUInteger mode;
 @property(nonatomic) BOOL direct;
 @property(nonatomic) BOOL handled;
 @property(nonatomic) BOOL desired;
+@property(nonatomic) BOOL reported;
+@property(nonatomic) BOOL fontAdjusted;
 - (void)changed;
+- (void)rowControlTapped;
 - (void)rowTapped;
+- (void)performOnce:(NSString *)stage;
+- (void)layoutNativeContent;
 @end
 @implementation YTMirrorMenuRelay
-- (void)changed{
-    if(self.handled || !self.control)return;
-    self.desired=self.control.on;
-    BOOL pending=self.direct;self.direct=YES;
-    if(!pending){
-        if(self.row.window && self.row.allTargets.count)[self.row sendActionsForControlEvents:UIControlEventTouchUpInside];
-        else {self.direct=NO;[self.control setOn:(self.operation==0?self.session.enabled:IsVideoRemembered(self.session.videoID)) animated:YES];MirrorMenuLogEvent(@"SKIP direct switch without native row action");}
+- (void)layoutNativeContent{
+    UIButton *row=self.row;
+    if(!row)return;
+    UILabel *label=row.titleLabel;
+    UIImageView *image=row.imageView;
+    CGFloat width=CGRectGetWidth(row.bounds),height=CGRectGetHeight(row.bounds);
+    if(width<=0 || height<=0)return;
+    // Set the font once when the native row is actually presented; do not fight
+    // a host that later regenerates the native label or schedules its own layout.
+    if(!self.fontAdjusted && row.window && label.superview && [label isDescendantOfView:row]){
+        self.fontAdjusted=YES;
+        UIFont *font=[UIFont systemFontOfSize:self.mode==1?17:16 weight:self.mode==1?UIFontWeightSemibold:UIFontWeightRegular];
+        if(![label.font isEqual:font])label.font=font;
+        NSAttributedString *attributed=label.attributedText;
+        if(attributed.length){
+            UIFont *existing=[attributed attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+            if(existing && ![existing isEqual:font]){
+                NSMutableAttributedString *updated=[attributed mutableCopy];
+                [updated addAttribute:NSFontAttributeName value:font range:NSMakeRange(0,updated.length)];
+                label.attributedText=updated;
+            }
+        }
+    }
+    CGFloat left=16,icon=24,gap=self.mode==1?12:20;
+    CGFloat switchWidth=self.control.intrinsicContentSize.width;
+    if(switchWidth<=0)switchWidth=52;
+    CGFloat right=MAX(left+icon+gap,width-16-switchWidth-12);
+    if(image.superview && [image isDescendantOfView:row]){
+        image.contentMode=UIViewContentModeScaleAspectFit;
+        CGRect frame=[row convertRect:CGRectMake(left,(height-icon)/2,icon,icon) toView:image.superview];
+        if(!CGRectEqualToRect(image.frame,frame))image.frame=frame;
+    }
+    if(label.superview && [label isDescendantOfView:row]){
+        label.textAlignment=NSTextAlignmentLeft;
+        label.lineBreakMode=NSLineBreakByTruncatingTail;
+        CGRect frame=[row convertRect:CGRectMake(left+icon+gap,0,MAX(0,right-left-icon-gap),height) toView:label.superview];
+        if(!CGRectEqualToRect(label.frame,frame))label.frame=frame;
+    }
+    if(!self.reported && row.window && CGRectGetWidth(self.control.bounds)>0){
+        self.reported=YES;
+        MirrorMenuLogEvent([NSString stringWithFormat:@"LAYOUT native mode=%lu operation=%lu row=%@ class=%@ title=%@ font=%@/%.1f hidden=%d image=%@ hidden=%d switch=%@",
+            (unsigned long)self.mode,(unsigned long)self.operation,NSStringFromCGRect(row.bounds),MirrorMenuClass(row),
+            NSStringFromCGRect(label.frame),label.font.fontName,label.font.pointSize,label.hidden,
+            NSStringFromCGRect(image.frame),image.hidden,NSStringFromCGRect(self.control.frame)]);
     }
 }
+- (void)changed{
+    if(self.handled || !self.control)return;
+    self.desired=self.control.on;self.direct=YES;
+    UIButton *row=self.row;
+    // Verify there is still a native target, excluding our fallback touch-up observer.
+    BOOL nativeTarget=NO;
+    for(id target in row.allTargets){
+        if(target!=self){nativeTarget=YES;break;}
+    }
+    if(!row.window || !nativeTarget){
+        self.direct=NO;
+        [self.control setOn:(self.operation==0?self.session.enabled:IsVideoRemembered(self.session.videoID)) animated:YES];
+        MirrorMenuLogEvent(@"SKIP direct switch without native row action");
+        return;
+    }
+    [self performOnce:@"switch"];
+    MirrorMenuLogEvent(@"DISPATCH native dismissal from switch");
+    [row sendActionsForControlEvents:UIControlEventTouchUpInside];
+}
+- (void)rowControlTapped{
+    [self performOnce:@"row-touch-up"];
+}
 - (void)rowTapped{
-    if(self.handled)return;
+    MirrorMenuLogEvent([NSString stringWithFormat:@"CALLBACK handled=%d operation=%lu",self.handled,(unsigned long)self.operation]);
+    [self performOnce:@"native-callback"];
+}
+- (void)performOnce:(NSString *)stage{
+    if(self.handled || !NSThread.isMainThread)return;
     self.handled=YES;
     YTMirrorSession *session=self.session;
     BOOL current=self.operation==0?session.enabled:IsVideoRemembered(session.videoID);
     BOOL next=self.direct?self.desired:!current;
-    BOOL success=MirrorMenuApply(self.player,session,self.operation,next);
+    MirrorMenuLogEvent([NSString stringWithFormat:@"BEGIN stage=%@ operation=%lu requested=%d",stage,(unsigned long)self.operation,next]);
+    BOOL valid=session && [session.videoID isEqualToString:self.videoID];
+    BOOL success=valid && MirrorMenuApply(self.player,session,self.videoID,self.operation,next);
     BOOL actual=self.operation==0?session.enabled:IsVideoRemembered(session.videoID);
     [self.control setOn:actual animated:YES];
-    MirrorMenuLogEvent([NSString stringWithFormat:@"ACTION operation=%@ direct=%d requested=%d success=%d actual=%d",
-        self.operation==0?@"mirror":@"memory",self.direct,next,success,actual]);
+    MirrorMenuLogEvent([NSString stringWithFormat:@"ACTION stage=%@ operation=%@ direct=%d requested=%d success=%d actual=%d",
+        stage,self.operation==0?@"mirror":@"memory",self.direct,next,success,actual]);
 }
 @end
 
+// Post-layout adjustments only for our two associated rows. All other rows run original layout only.
+static void MirrorMenuInstallRowLayout(Class cls){
+    static NSMutableSet<NSString *> *installed;
+    if(!cls || cls==UIButton.class)return;
+    if(!installed)installed=[NSMutableSet set];
+    NSString *name=NSStringFromClass(cls);
+    if([installed containsObject:name])return;
+    SEL layout=@selector(layoutSubviews);
+    Method method=class_getInstanceMethod(cls,layout);
+    if(!MirrorMenuABI(method,'v',""))return;
+    IMP original=method_getImplementation(method);
+    IMP hook=imp_implementationWithBlock(^(UIButton *row){
+        ((void(*)(id,SEL))original)(row,layout);
+        YTMirrorMenuRelay *relay=objc_getAssociatedObject(row,&MirrorMenuRelayKey);
+        if(relay && NSThread.isMainThread)[relay layoutNativeContent];
+    });
+    InstallHook(cls,layout,method,hook);
+    [installed addObject:name];
+    MirrorMenuLogEvent([NSString stringWithFormat:@"Native row layout hook installed class=%@",name]);
+}
 static BOOL MirrorMenuChinese(void){
     NSString *language=NSBundle.mainBundle.preferredLocalizations.firstObject?:NSLocale.preferredLanguages.firstObject;
     return [language.lowercaseString hasPrefix:@"zh"];
@@ -208,14 +267,14 @@ static id MirrorMenuMake(UIView *player,YTMirrorSession *session,NSUInteger mode
     if(!MirrorMenuABI(class_getClassMethod(cls,make),'@',"@@@@@") ||
        !MirrorMenuABI(class_getInstanceMethod(cls,dismiss),'v',"B"))return nil;
     BOOL chinese=MirrorMenuChinese();
-    NSString *title=operation==0?(chinese?@"\u955c\u50cf":@"Mirror"):(chinese?@"\u955c\u50cf\u8bb0\u5fc6":@"Mirror Memory");
+    NSString *title=operation==0?(chinese?@"\u955c\u50cf":@"Mirror"):(chinese?@"\u4fdd\u5b58\u955c\u50cf\u8bb0\u5fc6":@"Save Mirror Memory");
     NSString *identifier=operation==0?@"YTMirror.Menu.Mirror":@"YTMirror.Menu.Memory";
     UIImageSymbolConfiguration *config=[UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightMedium];
-    UIImage *icon=[[UIImage systemImageNamed:operation==0?@"arrow.left.and.right.square":@"bookmark" withConfiguration:config] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    UIImage *icon=[[UIImage systemImageNamed:operation==0?@"arrow.left.and.right.square":@"brain.head.profile" withConfiguration:config] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     if(!icon)return nil;
     UISwitch *control=[[UISwitch alloc]initWithFrame:CGRectZero];
     [control setOn:operation==0?session.enabled:IsVideoRemembered(session.videoID) animated:NO];
-    YTMirrorMenuRelay *relay=[YTMirrorMenuRelay new];relay.operation=operation;relay.player=player;relay.session=session;relay.control=control;
+    YTMirrorMenuRelay *relay=[YTMirrorMenuRelay new];relay.operation=operation;relay.mode=mode;relay.player=player;relay.session=session;relay.videoID=session.videoID;relay.control=control;
     void (^handler)(id)=[^(__unused id action){[relay rowTapped];} copy];
     id action=((id(*)(id,SEL,id,id,id,id,id))objc_msgSend)(cls,make,title,@"",icon,identifier,handler);
     id rawRow=MirrorMenuRead(action,"_button");
@@ -223,17 +282,6 @@ static id MirrorMenuMake(UIView *player,YTMirrorSession *session,NSUInteger mode
     UIButton *row=rawRow;relay.row=row;
     row.accessibilityIdentifier=identifier;row.accessibilityLabel=title;
     control.accessibilityLabel=title;
-    // Keep factory native title/image present for intrinsic sizing; suppress only our own row's visual copies.
-    YTMirrorMenuContents *content=[[YTMirrorMenuContents alloc]initWithFrame:row.bounds];
-    content.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    content.userInteractionEnabled=NO;content.isAccessibilityElement=NO;content.accessibilityElementsHidden=YES;
-    content.row=row;content.control=control;content.mode=mode;
-    content.caption=[[UILabel alloc]initWithFrame:CGRectZero];content.caption.text=title;
-    content.caption.font=[UIFont systemFontOfSize:mode==1?17:16 weight:mode==1?UIFontWeightSemibold:UIFontWeightRegular];
-    content.caption.lineBreakMode=NSLineBreakByTruncatingTail;
-    content.glyph=[[UIImageView alloc]initWithImage:icon];content.glyph.contentMode=UIViewContentModeScaleAspectFit;
-    [content addSubview:content.glyph];[content addSubview:content.caption];
-    row.titleLabel.hidden=YES;row.imageView.hidden=YES;[row addSubview:content];
     control.translatesAutoresizingMaskIntoConstraints=NO;[row addSubview:control];
     [NSLayoutConstraint activateConstraints:@[[control.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
         [control.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16]]];
@@ -241,7 +289,9 @@ static id MirrorMenuMake(UIView *player,YTMirrorSession *session,NSUInteger mode
     objc_setAssociatedObject(action,&MirrorMenuActionKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(row,&MirrorMenuRelayKey,relay,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ((void(*)(id,SEL,BOOL))objc_msgSend)(action,dismiss,YES);
-    [content setNeedsLayout];
+    MirrorMenuInstallRowLayout([row class]);
+    [row addTarget:relay action:@selector(rowControlTapped) forControlEvents:UIControlEventTouchUpInside];
+    [row setNeedsLayout];
     return action;
 }
 static id MirrorMenuAppend(id source,id responder,id original){
@@ -281,12 +331,30 @@ static id MirrorMenuAppend(id source,id responder,id original){
     if(!session.videoID.length || session.live){MirrorMenuLogEvent(@"SKIP absent or live session");return original;}
     id mirror=MirrorMenuMake(player,session,mode,0),memory=MirrorMenuMake(player,session,mode,1);
     if(!mirror || !memory){MirrorMenuLogEvent(@"SKIP menu factory or row creation failed");return original;}
-    NSMutableArray *result=[actions mutableCopy];[result addObject:mirror];[result addObject:memory];
-    MirrorMenuLogEvent([NSString stringWithFormat:@"APPEND mode=%lu rows=%lu mirror=%d memory=%d",(unsigned long)mode,(unsigned long)result.count,session.enabled,IsVideoRemembered(session.videoID)]);
+    NSMutableArray *result=[NSMutableArray arrayWithObjects:mirror,memory,nil];[result addObjectsFromArray:actions];
+    MirrorMenuLogEvent([NSString stringWithFormat:@"PREPEND mode=%lu rows=%lu mirror=%d memory=%d",(unsigned long)mode,(unsigned long)result.count,session.enabled,IsVideoRemembered(session.videoID)]);
     return result;
 }
 static void MirrorMenuInstall(void){
     static BOOL installed;if(installed)return;installed=YES;
+    // The previously observed native dialog tap is the earliest validated row callback.
+    Class dialog=NSClassFromString(@"YTMinimumWidthDialogView");
+    SEL tap=NSSelectorFromString(@"actionButtonDidTap:");
+    Method tapMethod=class_getInstanceMethod(dialog,tap);
+    if(MirrorMenuABI(tapMethod,'v',"@")){
+        IMP originalTap=method_getImplementation(tapMethod);
+        IMP earlyTap=imp_implementationWithBlock(^(id self,id button){
+            YTMirrorMenuRelay *relay=objc_getAssociatedObject(button,&MirrorMenuRelayKey);
+            if(relay && NSThread.isMainThread){
+                MirrorMenuLogEvent([NSString stringWithFormat:@"DIALOG enter operation=%lu handled=%d",(unsigned long)relay.operation,relay.handled]);
+                [relay performOnce:@"dialog-before-original"];
+            }
+            ((void(*)(id,SEL,id))originalTap)(self,tap,button);
+            if(relay)MirrorMenuLogEvent(@"DIALOG return");
+        });
+        InstallHook(dialog,tap,tapMethod,earlyTap);
+        MirrorMenuLogEvent(@"Dialog early tap hook installed");
+    }
     Class overlay=NSClassFromString(@"YTMainAppControlsOverlayView");
     SEL gear=NSSelectorFromString(@"didPressOverflow:");Method g=class_getInstanceMethod(overlay,gear);
     if(MirrorMenuABI(g,'v',"@")){

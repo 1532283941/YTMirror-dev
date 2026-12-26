@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.82-dev
+
+- Use native row title/image only, directly adjust their font and layout, prepend mirror and save-memory actions, and use brain.head.profile for memory. Apply switch changes before native dismissal and row changes in the observed dialog tap path (touch-up/native callback fallback); one execution per action. Record action order and native row metrics. Keep tested playback and legacy player controls unchanged.
+
 ## 0.4.81-dev
 
 - Replace the menu experiments with two real system UISwitch rows using the verified action factory. Bind to the exact normal player or active Shorts session; refuse ambiguous, stale, or live sessions. Mirror changes only current state; memory retains old player long-press semantics. Keep the old player buttons for A/B validation. Own row glyph/title layout, 22pt medium SF Symbols, 17pt semibold regular video/16pt regular Shorts text, trailing 16pt system switch. Remove Elements and earlier menu probes, retain bounded local function/layout diagnostics and existing export gesture during development.
