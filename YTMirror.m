@@ -917,7 +917,7 @@ static void InstallShortsExit(Class cls) {
     InstallHook(cls, selector, method, hook);
 }
 
-#include "NativePlayerMenuProbe.inc"
+#include "NativePlayerMenu.inc"
 #include "MemorySettings.inc"
 
 static void MirrorTryInstallSettings(NSUInteger remaining) {
@@ -934,7 +934,7 @@ static void YTMirrorStart(void) {
         // YouTube can load settings classes later than its player classes.
         // Queue the next attempt only if a required hook is still missing.
         MirrorTryInstallSettings(12);
-        MirrorMenuProbeInstall();
+
         PlayerClass = NSClassFromString(@"YTPlayerView");
         ControlsClass = NSClassFromString(@"YTMainAppControlsOverlayView");
         FloatingPlayerClass = NSClassFromString(@"YTWatchFloatingMiniplayerViewController");
@@ -943,6 +943,7 @@ static void YTMirrorStart(void) {
         ShortsPageCellClass = NSClassFromString(@"YTScrollablePageCell");
         ShortsPageRootClass = NSClassFromString(@"YTReelWatchRootView");
         if (!PlayerClass || !ControlsClass || !PlayerControllerClass) return;
+        MirrorMenuInstall();
         InstallViewCallback(ControlsClass, @selector(layoutSubviews), ^(UIView *controls) { UpdateButton(controls); });
         InstallViewCallback(ControlsClass, @selector(didMoveToWindow), ^(UIView *controls) { UpdateButton(controls); });
         InstallViewCallback(PlayerClass, @selector(layoutSubviews), ^(UIView *player) {

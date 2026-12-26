@@ -1,11 +1,7 @@
-# Final Elements service probe (0.4.80-probe)
+# Real player menu integration (0.4.81-dev)
 
-Development only. Live YTELMContextImpl service getters and actual concrete resolver/dispatcher/backing classes are the sole new target. A bounded explicit read of known context getters may cause their usual lazy initialization. Services are observed using exact runtime object ABI checks; non-object/C++ signatures are metadata only. No private template/model construction, synthesized command or Store mutation. Original tested UIKit row and real mirror/memory code are unchanged.
+No previous Elements or gesture-based discovery probe. Existing player buttons retained temporarily for comparison. Native action factory creates the row; original system UISwitch uses the tested native action dispatch. The two rows are appended only to the recognized normal gear primary menu, or recognized Shorts primary menu. No global player fallback. Live sessions or unresolved/ambiguous matches are omitted; stale actions cannot apply to another video.
 
-1. Normal video: two-finger long press BEFORE opening gear. Open gear > More within 25 seconds, two-finger long press on More menu.
-2. Toggle the original Loop video item; reopen gear > More and capture promptly. Restore original Loop preference and capture once more.
-3. Arm before gear and tap Playback speed. Dismiss the submenu without changing speed.
-4. Shorts: arm before opening menu, open and capture it, tap Description and dismiss.
-5. Settings > Mirror Memory > two-finger double-tap search box to export TXT. No History visit.
+Mirror affects the current playback state only. Mirror Memory keeps the prior player long-press semantics: saving turns current mirroring on, clearing turns current mirroring off. The settings-list clear behavior remains unchanged. Reopen menu after each tap (normal native dismissal), and check old button visuals, mirrored preview and memory list. Test normal video, Shorts, moving to next video, remembered/unremembered sessions, live, fullscreen and briefly check background/floating session isolation.
 
-FINAL DECLARATION/DEEP CLASS/PROTOCOL: runtime service interface metadata. FINAL CONTEXT GET: host-call or explicit-read, distinguished. FINAL SERVICE/BACKING: live identities without raw addresses or contents. FINAL CALL: scoped native calls or separate known-service-window observations. The latter may include unrelated work and is not evidence of causality. Missing calls do not establish absence. No polling. All native Store writes and independent construction are deferred.
+Initial row layout targets: system SF Symbols arrow.left.and.right.square / bookmark, 22pt medium in 24pt box; regular-video 17pt semibold title, Shorts 16pt regular. Own row content is noninteractive, system switch retains intrinsic sizing and 16pt trailing inset. Exact native visual metrics were not captured; these are adjustable starting values. Double-finger double-tap Mirror Memory search box to export bounded state/layout log, only if necessary; no advance arming or history visit. Current production 0.4.66 unaffected.

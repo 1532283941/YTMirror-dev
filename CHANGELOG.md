@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.81-dev
+
+- Replace the menu experiments with two real system UISwitch rows using the verified action factory. Bind to the exact normal player or active Shorts session; refuse ambiguous, stale, or live sessions. Mirror changes only current state; memory retains old player long-press semantics. Keep the old player buttons for A/B validation. Own row glyph/title layout, 22pt medium SF Symbols, 17pt semibold regular video/16pt regular Shorts text, trailing 16pt system switch. Remove Elements and earlier menu probes, retain bounded local function/layout diagnostics and existing export gesture during development.
+
 ## 0.4.80-probe
 
 - Final focused Elements probe: inspect live context template resolver, dispatcher, Store and concrete backing store; observe only ABI-checked original object-argument service methods. Distinguish explicit read-only getter observations and synchronous player-dispatch from other known-service observations. Stop previous broad probe traces. Keep working UIKit test row and real mirror/memory functionality unchanged. No template payload creation, command execution, or Store mutation.

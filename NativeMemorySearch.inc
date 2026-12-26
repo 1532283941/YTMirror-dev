@@ -405,7 +405,7 @@ static void MirrorSearchLayout(UIViewController *settings) {
             if (Get(box,@"delegate")!=state) { state.box=nil; state.entry=nil; return; }
             box.accessibilityIdentifier=@"YTMirror.LocalSearch";
             [container addSubview:box];
-            MirrorMenuProbeAttachExport(box);
+            MirrorMenuAttachExport(box);
         } @catch (NSException *error) {
             MirrorSelectionDetach(state);
             [state.box removeFromSuperview]; state.box=nil;
