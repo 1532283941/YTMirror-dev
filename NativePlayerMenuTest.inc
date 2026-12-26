@@ -215,6 +215,7 @@ static id MirrorMenuTestSafelyAppend(id source,id responder,id original) {
 }
 #include "NativePlayerMenuModels.inc"
 #include "NativePlayerElementsUpstream.inc"
+#include "NativePlayerElementsDeep.inc"
 #include "NativePlayerElementRoute.inc"
 #include "NativePlayerSwitchProbe.inc"
 static BOOL MirrorMenuTestTraceActive(void) {
@@ -255,7 +256,8 @@ static void MirrorMenuTestTraceResult(SEL selector,id renderer,id entry,id respo
             id button=MirrorMenuTestRead(result,"_button");
             MirrorMenuProbeAppend([NSString stringWithFormat:@"  FACTORY button=%@ #%p",MirrorMenuProbeClass(button),(__bridge void *)button]);
             MirrorMenuTestInspectHandler(MirrorMenuTestRead(result,"_handler"));
-            MirrorMenuSwitchInspectAction(result);
+            if([@[@"YTMainAppVideoPlayerOverlayViewController",@"YTELMView"] containsObject:MirrorMenuProbeClass(responder)])
+                MirrorMenuSwitchInspectAction(result,[NSString stringWithFormat:@"native action factory renderer=%@",MirrorMenuUpstreamRendererAlias(renderer)]);
         }
     } @catch(__unused NSException *error) {MirrorMenuProbeAppend(@"Factory inspection interrupted");}
 }

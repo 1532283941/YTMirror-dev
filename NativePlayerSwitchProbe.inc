@@ -41,6 +41,7 @@ static void MirrorMenuSwitchInspectElement(id element,NSString *origin) {
 static void MirrorMenuSwitchGraph(id root,NSString *origin,NSUInteger depth,NSHashTable *seen) {
     if(!root || depth>4 || seen.count>=24 || [seen containsObject:root]) return;
     [seen addObject:root];
+    MirrorMenuDeepTrack(root,origin);
     if(MirrorMenuSwitchIsElement(root)) {
         MirrorMenuSwitchInspectElement(root,origin);return;
     }
@@ -143,11 +144,11 @@ static void MirrorMenuSwitchSnapshot(UIView *dialog) {
         } @catch(__unused NSException *error) {MirrorMenuProbeAppend(@"SWITCH row inspection interrupted");}
     }
 }
-static void MirrorMenuSwitchInspectAction(id action) {
+static void MirrorMenuSwitchInspectAction(id action,NSString *origin) {
     id button=MirrorMenuTestRead(action,"_button");
     if(![MirrorMenuProbeClass(button) isEqualToString:@"YTMenuItemElementsMDCButton"])return;
     id view=MirrorMenuTestRead(button,"_elementView");
-    if([view isKindOfClass:UIView.class]) MirrorMenuSwitchInspectView(view,@"native action factory");
+    if([view isKindOfClass:UIView.class]) MirrorMenuSwitchInspectView(view,origin);
 }
 static void MirrorMenuSwitchInventory(void) {
     if(!MirrorMenuSwitchElementsSeen)MirrorMenuSwitchElementsSeen=[NSMutableSet set];

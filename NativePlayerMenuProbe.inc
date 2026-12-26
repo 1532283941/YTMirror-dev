@@ -16,7 +16,7 @@ static NSString *MirrorMenuProbeClass(id object) {
 }
 static void MirrorMenuProbeAppend(NSString *line) {
     if (!MirrorMenuProbeLog) MirrorMenuProbeLog = [NSMutableString stringWithString:
-        [NSString stringWithFormat:@"YTMirror 0.4.77-probe | %@ | iOS %@\n",
+        [NSString stringWithFormat:@"YTMirror 0.4.78-probe | %@ | iOS %@\n",
             [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion]];
     if (MirrorMenuProbeLog.length + line.length + 128 > MirrorMenuProbeLimit) {
         static BOOL truncated;
@@ -243,6 +243,7 @@ static NSUInteger MirrorMenuProbeViewTree(UIWindow *window,UIView *dialog) {
 static void MirrorMenuTestDescribeTargetSchemas(void);
 static void MirrorMenuSwitchInventory(void);
 static void MirrorMenuUpstreamArm(void);
+static void MirrorMenuDeepArm(void);
 static void MirrorMenuElementRouteInventory(void);
 static void MirrorMenuSwitchSnapshot(UIView *dialog);
 static void MirrorMenuProbeSnapshot(UIWindow *window) {
@@ -260,6 +261,7 @@ static void MirrorMenuProbeSnapshot(UIWindow *window) {
         if(cls) MirrorMenuProbeDescribeClass(cls);
         else if(MirrorMenuProbeSnapshots==1) MirrorMenuProbeAppend([NSString stringWithFormat:@"CLASS absent %@",name]);
     }
+    MirrorMenuDeepArm();
     MirrorMenuUpstreamArm();
     MirrorMenuTestDescribeTargetSchemas();
     MirrorMenuElementRouteInventory();
@@ -393,7 +395,9 @@ static void MirrorMenuProbeInstall(void) {
             if(NSThread.isMainThread && window==MirrorMenuProbeArmedWindow && MirrorMenuProbeArmed()) {
                 @try { MirrorMenuProbeObserveTouch(event); } @catch (__unused NSException *error) {}
             }
-            ((void(*)(id,SEL,id))original)(window,sendEvent,event);
+            BOOL entered=MirrorMenuDeepTouchBegin(window,event);
+            @try{((void(*)(id,SEL,id))original)(window,sendEvent,event);}
+            @finally{MirrorMenuDeepTouchEnd(entered);}
         });
         InstallHook(UIWindow.class,sendEvent,eventMethod,hook);
     }

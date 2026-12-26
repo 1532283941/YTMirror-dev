@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.78-probe
+
+- Deepen opt-in Elements discovery along three paths: renderer-to-component identity metadata, runtime Store method/property/protocol inventory and scoped notifications, and scoped native tap/command resolution. Preserve the tested UIKit switch and all real mirror/memory functionality. Never construct or modify Elements payloads or invoke host commands.
+
 ## 0.4.77-probe
 
 - Focus opt-in Elements diagnostics on exact player builder and client/loop/switch state update selectors, separately budgeted helper/extension identifier equality tokens, actual store class and factory-scoped data processor metadata. No original model modification, raw payload export, dependencies or UISwitch changes. Correct probe log version label.

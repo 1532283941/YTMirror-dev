@@ -1,5 +1,8 @@
 // Development-only. Exact, ABI-checked observers; host methods always run unchanged.
 // Separate quotas prevent repeated helper lookups from hiding state updates.
+static void MirrorMenuDeepStore(id store);
+static NSString *MirrorMenuDeepStateBegin(id key);
+static void MirrorMenuDeepStateEnd(NSString *previous);
 static NSUInteger MirrorMenuUpstreamBuildEvents,MirrorMenuUpstreamStateEvents,MirrorMenuUpstreamHelperEvents;
 static NSUInteger MirrorMenuUpstreamFactoryArrays,MirrorMenuUpstreamProcessorEvents,MirrorMenuUpstreamMaterializationDepth;
 static NSMutableDictionary<NSString *,NSNumber *> *MirrorMenuUpstreamAliases;
@@ -74,7 +77,7 @@ static void MirrorMenuUpstreamStore(id controller) {
     @try{
         id store=MirrorMenuTestRead(controller,"_elementsStore");
         MirrorMenuProbeAppend([NSString stringWithFormat:@"ELEMENTS STORE class=%@",MirrorMenuProbeClass(store)]);
-        if(store)MirrorMenuProbeDescribeClass([store class]);
+        if(store){MirrorMenuProbeDescribeClass([store class]);MirrorMenuDeepStore(store);}
     }@catch(__unused NSException *error){MirrorMenuProbeAppend(@"ELEMENTS store observation interrupted");}
 }
 static void MirrorMenuUpstreamFactory(id renderer,id responder,SEL selector) {
@@ -127,7 +130,9 @@ static void MirrorMenuUpstreamInstallState(void) {
                 MirrorMenuUpstreamStore(self);
                 if(rootUpdate)MirrorMenuUpstreamRoot(a,@"client pre");else MirrorMenuUpstreamState(a,@"before dispatch");
             }@catch(__unused NSException *error){}
-            ((void(*)(id,SEL,id,id))original)(self,sel,a,b);
+            NSString *previous=rootUpdate?nil:MirrorMenuDeepStateBegin(b);
+            @try{((void(*)(id,SEL,id,id))original)(self,sel,a,b);}
+            @finally{MirrorMenuDeepStateEnd(previous);}
             if(trace && rootUpdate)MirrorMenuUpstreamRoot(a,@"client post");
         });
         InstallHook(controller,sel,m,hook);
