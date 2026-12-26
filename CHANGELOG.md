@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.84-dev
+
+- Keep validated button-free playback unchanged. Stack the two equal-width native pills vertically, select/cancel control fixed at bottom, clear above when selected. Reserve identical scroll inset in both modes, unify layout controls. Add bounded read-only feedback lifecycle diagnostics on native controls attached to plugin memory cards in ordinary mode; no playlist probe or invented feedback view.
+
 ## 0.4.83-dev
 
 - Remove player overlay controls, button state/badges and UI-specific hooks; refresh real playback sessions independently. Preserve menu operations and previews. Memory list selection no longer indents cards or draws checkmarks; test existing native feedback view first, native cell highlight fallback only. Remove select all. Full-width native select pill, left exit and right red clear/count. Temporary live point-value tuner and bounded diagnostics.

@@ -7,7 +7,7 @@ static CFAbsoluteTime MirrorMenuGearUntil;
 static NSMutableString *MirrorMenuLog;
 static void MirrorMenuLogEvent(NSString *line) {
     if(!NSThread.isMainThread)return;
-    if(!MirrorMenuLog)MirrorMenuLog=[NSMutableString stringWithFormat:@"YTMirror 0.4.83-dev | %@ | iOS %@\n",
+    if(!MirrorMenuLog)MirrorMenuLog=[NSMutableString stringWithFormat:@"YTMirror 0.4.84-dev | %@ | iOS %@\n",
         [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion];
     if(MirrorMenuLog.length<64000)[MirrorMenuLog appendFormat:@"%.3f %@\n",CACurrentMediaTime(),line];
 }

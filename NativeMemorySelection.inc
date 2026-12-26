@@ -3,6 +3,7 @@ static YTMirrorSearchState *MirrorSelectionState(UIViewController *settings) {
     if (!settings || settings!=MirrorGridSettings) return nil;
     return objc_getAssociatedObject(settings,&MirrorSearchStateKey);
 }
+#include "NativeMemoryFeedbackProbe.inc"
 // Use the same native slide exit as the single-clear handler. Limit the
 // observer to visible, still-bound plugin rows in this exact collection.
 static NSArray<YTMirrorNativeRow *> *MirrorExpandedMemoryRows(YTMirrorSearchState *state) {
@@ -161,27 +162,21 @@ static void MirrorPlacePill(UIButton *button,CGRect frame){
 static void MirrorSelectionPositionButtons(YTMirrorSearchState *state){
     UIView *bar=state.operationBar;if(!bar)return;
     CGRect b=bar.bounds,window=MirrorButtonWindowRect(bar);
-    CGFloat left=MirrorButtonClamp(CGRectGetMinX(window)+MirrorLayoutValues[MLLeft],CGRectGetMinX(b),CGRectGetMaxX(b)-44);
-    CGFloat right=MirrorButtonClamp(CGRectGetMaxX(window)-MirrorLayoutValues[MLRight],left+44,CGRectGetMaxX(b));
-    CGFloat span=right-left;
-    if(state.selecting && span<100){left=CGRectGetMinX(b);right=CGRectGetMaxX(b);span=right-left;}
-    CGFloat gap=MIN(MirrorLayoutValues[MLGap],MAX(0,span-88));
-    CGFloat sw=MirrorLayoutValues[MLSelectWidth]>0?MirrorButtonClamp(MirrorLayoutValues[MLSelectWidth],44,span):span;
-    CGFloat ew=0,cw=0;
-    if(state.selecting){
-        CGFloat available=MAX(88,span-gap),e=MirrorLayoutValues[MLExitWidth],c=MirrorLayoutValues[MLClearWidth];
-        CGFloat label=[state.clearButton.currentTitle sizeWithAttributes:@{NSFontAttributeName:state.clearButton.titleLabel.font ?: [UIFont systemFontOfSize:MirrorLayoutValues[MLFont]]}].width;
-        CGFloat minClear=MIN(available-44,MAX(44,ceil(label)+MirrorLayoutValues[MLIcon]+40));
-        ew=e>0?MirrorButtonClamp(e,44,available-minClear):(c>0?available-MirrorButtonClamp(c,minClear,available-44):MirrorButtonClamp(floor(available/2),44,available-minClear));
-        cw=c>0?MirrorButtonClamp(c,minClear,available-ew):available-ew;
-    }
-    CGFloat bottom=MIN(CGRectGetMaxY(b),CGRectGetMaxY(window)-MirrorLayoutValues[MLBottom]);
-    CGFloat sh=MirrorLayoutValues[state.selecting?MLExitHeight:MLSelectHeight],ch=MirrorLayoutValues[MLClearHeight];
-    CGFloat mainW=state.selecting?ew:sw;
-    CGRect mainFrame=CGRectMake(state.selecting?left:left+(span-mainW)/2,MirrorButtonClamp(bottom-sh,CGRectGetMinY(b),CGRectGetMaxY(b)-sh),mainW,sh);
-    CGRect clearFrame=CGRectMake(right-cw,MirrorButtonClamp(bottom-ch,CGRectGetMinY(b),CGRectGetMaxY(b)-ch),cw,ch);
+    CGFloat left=MAX(CGRectGetMinX(b),CGRectGetMinX(window)+MirrorLayoutValues[MLSide]);
+    CGFloat right=MIN(CGRectGetMaxX(b),CGRectGetMaxX(window)-MirrorLayoutValues[MLSide]);
+    if(right-left<44){left=CGRectGetMinX(b);right=CGRectGetMaxX(b);}
+    CGFloat span=MAX(0,right-left);
+    NSString *maxCount=[NSString stringWithFormat:@"%lu",(unsigned long)MAX(1,RememberedVideos().count)];
+    CGFloat digits=[maxCount sizeWithAttributes:@{NSFontAttributeName:state.clearButton.titleLabel.font ?: [UIFont systemFontOfSize:MirrorLayoutValues[MLFont]]}].width;
+    CGFloat minimum=MIN(span,MAX(44,ceil(digits)+MirrorLayoutValues[MLIcon]+40));
+    CGFloat width=MirrorLayoutValues[MLWidth]>0?MirrorButtonClamp(MirrorLayoutValues[MLWidth],minimum,span):span;
+    CGFloat height=MirrorLayoutValues[MLHeight],gap=MirrorLayoutValues[MLGap];
+    CGFloat x=left+(span-width)/2,bottom=state.capsuleBottom;
+    CGRect mainFrame=CGRectMake(x,bottom-height,width,height);
+    CGRect clearFrame=CGRectMake(x,bottom-2*height-gap,width,height);
+    // Keep both pill geometries identical and fixed when the clear pill appears.
     MirrorPlacePill(state.selectionButton,mainFrame);
-    if(state.selecting)MirrorPlacePill(state.clearButton,clearFrame);
+    MirrorPlacePill(state.clearButton,clearFrame);
 }
 static void MirrorSelectionUpdateBar(YTMirrorSearchState *state){
     MirrorRefreshSearchPlaceholder(state);
@@ -196,7 +191,7 @@ static void MirrorSelectionUpdateBar(YTMirrorSearchState *state){
     MirrorSelectionSetContent(state.clearButton,@"trash.fill",[NSString stringWithFormat:@"%lu",(unsigned long)count],clearTitle,clearTitle);
     MirrorSelectionApplyFloatingStyle(state);
     if(state.selectionButton.selected!=state.selecting)state.selectionButton.selected=state.selecting;
-    state.selectionButton.accessibilityLabel=state.selecting?@"\u9000\u51fa":@"\u9009\u62e9";
+    state.selectionButton.accessibilityLabel=state.selecting?@"\u53d6\u6d88":@"\u9009\u62e9";
     MirrorSelectionPositionButtons(state);
 }
 static void MirrorSelectionRestoreRowFeedback(YTMirrorNativeRow *row){
@@ -219,6 +214,7 @@ static UIView *MirrorSelectionNativeFeedback(YTMirrorNativeRow *row){
 static void MirrorSelectionRow(YTMirrorNativeRow *row){
     YTMirrorSearchState *state=MirrorSelectionState(row.settings);UIView *container=row.grid.superview;
     if(!container)return;
+    if(!state.selecting)MirrorFeedbackProbeObserve(row);
     if(!state.selecting || !MirrorGridIsCurrent(row)){
         if(row.selectionOverlay){
             [row.selectionOverlay removeFromSuperview];row.selectionOverlay=nil;
@@ -469,7 +465,7 @@ static void MirrorSelectionLayout(YTMirrorSearchState *state,UIView *container,C
         state.selectionButton=MirrorSelectionButton(state,@"选择",@"selectPressed:",actions);
         state.clearButton=MirrorSelectionButton(state,@"清除 0",@"clearPressed:",actions);
 
-        MirrorConfigureToggle(state.selectionButton,@"选择",@"退出");
+        MirrorConfigureToggle(state.selectionButton,@"选择",@"取消");
         UIView *bar=[[YTMirrorFloatingSelectionBar alloc] initWithFrame:frame];
         bar.backgroundColor=UIColor.clearColor;
         bar.clipsToBounds=NO;
@@ -491,18 +487,17 @@ static void MirrorSelectionLayout(YTMirrorSearchState *state,UIView *container,C
 }
 
 static NSArray<NSString *> *MirrorLayoutNames(void){
-    return @[@"\u5de6\u8fb9\u8ddd",@"\u53f3\u8fb9\u8ddd",@"\u5e95\u90e8\u8ddd\u79bb",@"\u6309\u94ae\u95f4\u8ddd",
-             @"\u9009\u62e9\u5bbd\u5ea6",@"\u9009\u62e9\u9ad8\u5ea6",@"\u9000\u51fa\u5bbd\u5ea6",@"\u9000\u51fa\u9ad8\u5ea6",
-             @"\u6e05\u9664\u5bbd\u5ea6",@"\u6e05\u9664\u9ad8\u5ea6",@"\u5b57\u53f7",@"\u56fe\u6807\u5c3a\u5bf8"];
+    return @[@"\u5de6\u53f3\u8fb9\u8ddd",@"\u5e95\u90e8\u8ddd\u79bb",@"\u5782\u76f4\u95f4\u8ddd",
+             @"\u6309\u94ae\u5bbd\u5ea6",@"\u6309\u94ae\u9ad8\u5ea6",@"\u5b57\u53f7",@"\u56fe\u6807\u5c3a\u5bf8"];
 }
-static BOOL MirrorLayoutIsWidth(NSUInteger i){return i==MLSelectWidth || i==MLExitWidth || i==MLClearWidth;}
+static BOOL MirrorLayoutIsWidth(NSUInteger i){return i==MLWidth;}
 static CGFloat MirrorLayoutMin(NSUInteger i){
-    if(i==MLSelectHeight || i==MLExitHeight || i==MLClearHeight)return 44;
-    if(i==MLFont)return 12;if(i==MLIcon)return 12;return 0;
+    if(i==MLHeight)return 44;
+    if(i==MLFont || i==MLIcon)return 12;return 0;
 }
 static CGFloat MirrorLayoutMax(NSUInteger i){
-    if(MirrorLayoutIsWidth(i))return 600;
-    if(i==MLSelectHeight || i==MLExitHeight || i==MLClearHeight)return 100;
+    if(i==MLWidth)return 600;
+    if(i==MLHeight)return 100;
     if(i==MLFont)return 26;if(i==MLIcon)return 36;
     if(i==MLBottom)return 160;return 100;
 }
