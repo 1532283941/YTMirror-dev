@@ -96,13 +96,28 @@ static void MirrorSelectionSetContent(UIButton *button,NSString *symbol,NSString
     button.accessibilityLabel=accessibility;
     // Leave native content insets and layout untouched.
 }
-static void MirrorConfigureToggle(UIButton *button,NSString *normal,NSString *selected){
+// One native textButton, with distinct content for its normal/selected states.
+// Reconfigure only when the icon size changes, not during layout or press animation.
+static void MirrorConfigureToggle(UIButton *button){
+    if(!button)return;
+    NSNumber *size=objc_getAssociatedObject(button,&MirrorButtonSymbolSizeKey);
+    if(size && fabs(size.doubleValue-MirrorLayoutValues[MLIcon])<.01)return;
+    UIImageSymbolConfiguration *configuration=[UIImageSymbolConfiguration configurationWithPointSize:MirrorLayoutValues[MLIcon] weight:UIImageSymbolWeightRegular];
+    UIImage *select=[[UIImage systemImageNamed:@"checkmark.circle" withConfiguration:configuration] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    UIImage *cancel=[[UIImage systemImageNamed:@"xmark" withConfiguration:configuration] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    NSString *normal=select?@" \u9009\u62e9":@"\u9009\u62e9";
+    NSString *selected=cancel?@" \u53d6\u6d88":@"\u53d6\u6d88";
+    [button setImage:select forState:UIControlStateNormal];
+    [button setImage:select forState:UIControlStateHighlighted];
+    [button setImage:cancel forState:UIControlStateSelected];
+    [button setImage:cancel forState:UIControlStateSelected|UIControlStateHighlighted];
     [button setTitle:normal forState:UIControlStateNormal];
+    [button setTitle:normal forState:UIControlStateHighlighted];
     [button setTitle:selected forState:UIControlStateSelected];
     [button setTitle:selected forState:UIControlStateSelected|UIControlStateHighlighted];
-    button.accessibilityLabel=normal;
     button.contentHorizontalAlignment=UIControlContentHorizontalAlignmentCenter;
     button.contentVerticalAlignment=UIControlContentVerticalAlignmentCenter;
+    objc_setAssociatedObject(button,&MirrorButtonSymbolSizeKey,@(MirrorLayoutValues[MLIcon]),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 // Native textButton is retained, but its optional host shadow is explicitly off.
 static void MirrorSelectionDisableShadow(UIButton *button) {
@@ -165,7 +180,7 @@ static void MirrorSelectionPositionButtons(YTMirrorSearchState *state){
     CGFloat right=MIN(CGRectGetMaxX(b),CGRectGetMaxX(window)-MirrorLayoutValues[MLSide]);
     if(right-left<44){left=CGRectGetMinX(b);right=CGRectGetMaxX(b);}
     CGFloat span=MAX(0,right-left);
-    NSString *maxCount=[NSString stringWithFormat:@"%lu",(unsigned long)MAX(1,RememberedVideos().count)];
+    NSString *maxCount=[NSString stringWithFormat:@" \u6e05\u9664 %lu",(unsigned long)MAX(1,RememberedVideos().count)];
     CGFloat digits=[maxCount sizeWithAttributes:@{NSFontAttributeName:state.clearButton.titleLabel.font ?: [UIFont systemFontOfSize:MirrorLayoutValues[MLFont]]}].width;
     CGFloat minimum=MIN(span,MAX(44,ceil(digits)+MirrorLayoutValues[MLIcon]+40));
     CGFloat width=MirrorLayoutValues[MLWidth]>0?MirrorButtonClamp(MirrorLayoutValues[MLWidth],minimum,span):span;
@@ -187,7 +202,8 @@ static void MirrorSelectionUpdateBar(YTMirrorSearchState *state){
     BOOL canClear=state.selecting && count>0;
     if(state.clearButton.enabled!=canClear)state.clearButton.enabled=canClear;
     NSString *clearTitle=[NSString stringWithFormat:@"\u6e05\u9664 %lu",(unsigned long)count];
-    MirrorSelectionSetContent(state.clearButton,@"trash.fill",[NSString stringWithFormat:@"%lu",(unsigned long)count],clearTitle,clearTitle);
+    MirrorSelectionSetContent(state.clearButton,@"trash.fill",[NSString stringWithFormat:@" %@",clearTitle],clearTitle,clearTitle);
+    MirrorConfigureToggle(state.selectionButton);
     MirrorSelectionApplyFloatingStyle(state);
     if(state.selectionButton.selected!=state.selecting)state.selectionButton.selected=state.selecting;
     state.selectionButton.accessibilityLabel=state.selecting?@"\u53d6\u6d88":@"\u9009\u62e9";
@@ -287,7 +303,14 @@ static void MirrorSelectionRestoreRowFeedback(YTMirrorNativeRow *row){
         // the host gesture can be re-enabled or the grid detached.
         MirrorSelectionSetFillOpacity(fill,nativeOpacity);
     }
-    MirrorSelectionFeedbackSnapshot(row,controller,@"after native hide and opacity restore");
+    // The native hide leaves alpha at zero. Once the view is hidden, restore
+    // the normal alpha so the next ordinary host touch can show it again.
+    UIView *view=MirrorSelectionAttachedFeedback(row,controller);
+    if(view && view.hidden && view.alpha<.01){
+        [UIView performWithoutAnimation:^{view.alpha=1.0;}];
+        MirrorMenuLogEvent(@"SELECTION restored hidden feedback alpha for host touch");
+    }
+    MirrorSelectionFeedbackSnapshot(row,controller,@"after native hide and full restore");
 }
 static void MirrorSelectionShowRowFeedback(YTMirrorNativeRow *row){
     if(row.selectionFeedbackAttempted || !row.grid.window || !MirrorGridIsCurrent(row))return;
@@ -571,7 +594,7 @@ static void MirrorSelectionLayout(YTMirrorSearchState *state,UIView *container,C
         state.selectionButton=MirrorSelectionButton(state,@"选择",@"selectPressed:",actions);
         state.clearButton=MirrorSelectionButton(state,@"清除 0",@"clearPressed:",actions);
 
-        MirrorConfigureToggle(state.selectionButton,@"选择",@"取消");
+        MirrorConfigureToggle(state.selectionButton);
         UIView *bar=[[YTMirrorFloatingSelectionBar alloc] initWithFrame:frame];
         bar.backgroundColor=UIColor.clearColor;
         bar.clipsToBounds=NO;

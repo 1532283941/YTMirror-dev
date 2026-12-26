@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.87-dev
+
+- Restore hidden native feedback alpha after selection cleanup so ordinary host touch feedback can display again. Keep the single native select/cancel textButton with state-specific SF Symbols and add Clear text beside the existing trash icon and count. Update provisional defaults from the last export (12 pt vertical gap, 30% selection strength); keep tuner and verified player menu unchanged.
+
 ## 0.4.86-dev
 
 - Repair the native feedback view alpha only after a selection trigger when it is still transparent. Tune the existing native fill layer opacity on selected plugin cards (default 20%, range 10-60%); restore its original value on deselection, cancellation and reuse. Keep player menu, ordinary card touches and layout defaults unchanged.
