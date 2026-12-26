@@ -225,7 +225,7 @@ static void MirrorMenuTestTraceResult(SEL selector,id renderer,id entry,id respo
     if(!MirrorMenuTestTraceActive()) return;
     MirrorMenuProbeFactoryCalls++;
     @try {
-        MirrorMenuUpstreamStack();
+        MirrorMenuUpstreamFactory(renderer,responder,selector);
         MirrorMenuProbeAppend([NSString stringWithFormat:@"FACTORY %@ renderer=%@ #%p entry=%@ responder=%@ result=%@",
             NSStringFromSelector(selector),MirrorMenuProbeClass(renderer),(__bridge void *)renderer,MirrorMenuProbeClass(entry),
             MirrorMenuProbeClass(responder),MirrorMenuProbeClass(result)]);
@@ -340,7 +340,10 @@ static void MirrorMenuTestInstallFactoryTrace(void) {
     if(MirrorMenuTestMethodMatches(m,'@',"@@B@")) {
         IMP original=method_getImplementation(m);
         IMP hook=imp_implementationWithBlock(^id(id cls,id renderer,id responder,BOOL ink,id entry){
-            id result=((id(*)(id,SEL,id,id,BOOL,id))original)(cls,sel,renderer,responder,ink,entry);
+            BOOL entered=MirrorMenuUpstreamEnterMaterialization(responder);
+            id result=nil;
+            @try { result=((id(*)(id,SEL,id,id,BOOL,id))original)(cls,sel,renderer,responder,ink,entry); }
+            @finally { MirrorMenuUpstreamLeaveMaterialization(entered); }
             MirrorMenuTestTraceResult(sel,renderer,entry,responder,result);
             return result;
         });

@@ -16,7 +16,7 @@ static NSString *MirrorMenuProbeClass(id object) {
 }
 static void MirrorMenuProbeAppend(NSString *line) {
     if (!MirrorMenuProbeLog) MirrorMenuProbeLog = [NSMutableString stringWithString:
-        [NSString stringWithFormat:@"YTMirror 0.4.75-probe | %@ | iOS %@\n",
+        [NSString stringWithFormat:@"YTMirror 0.4.77-probe | %@ | iOS %@\n",
             [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion]];
     if (MirrorMenuProbeLog.length + line.length + 128 > MirrorMenuProbeLimit) {
         static BOOL truncated;
