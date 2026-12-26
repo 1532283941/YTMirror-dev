@@ -29,8 +29,8 @@ static id MirrorSearchSection(UIViewController *settings, id __autoreleasing *co
 }
 @class YTMirrorSearchState;
 typedef NS_ENUM(NSUInteger,YTMirrorLayoutParameter){MLSide,MLBottom,MLGap,MLWidth,MLHeight,MLFont,MLIcon,MLCount};
-static CGFloat MirrorLayoutValues[MLCount]={16,48,16,0,48,17,22};
-static const CGFloat MirrorLayoutDefaults[MLCount]={16,48,16,0,48,17,22};
+static CGFloat MirrorLayoutValues[MLCount]={16,38,16,0,48,16,18};
+static const CGFloat MirrorLayoutDefaults[MLCount]={16,38,16,0,48,16,18};
 // Reserve the entire stack in both modes so selection never changes list geometry.
 static CGFloat MirrorStackHeight(void){return 2*MirrorLayoutValues[MLHeight]+MirrorLayoutValues[MLGap];}
 static void MirrorLayoutAttachTuning(UIView *box);

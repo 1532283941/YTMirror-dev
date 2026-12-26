@@ -19,12 +19,10 @@ static void MirrorSelectionToggleRow(YTMirrorNativeRow *row);
 static void MirrorSelectionRestoreRowFeedback(YTMirrorNativeRow *row);
 @interface YTMirrorNativeRow : NSObject
 @property(nonatomic,strong) UIButton *selectionOverlay;
-@property(nonatomic,weak) UIView *selectionFeedbackView;
-@property(nonatomic) CGFloat selectionFeedbackAlpha;
-@property(nonatomic) BOOL selectionFeedbackHidden;
+@property(nonatomic,weak) id selectionFeedbackController;
+@property(nonatomic) NSUInteger selectionFeedbackGeneration;
+@property(nonatomic) BOOL selectionFeedbackAttempted;
 @property(nonatomic) BOOL selectionFeedbackOwned;
-@property(nonatomic) BOOL selectionCellFallback;
-@property(nonatomic) BOOL selectionFeedbackReported;
 @property(nonatomic,weak) UIGestureRecognizer *selectionFeedbackGesture;
 @property(nonatomic) BOOL selectionFeedbackWasEnabled;
 - (void)selectTapped:(id)sender;
@@ -61,9 +59,9 @@ static void MirrorNativeGridReset(UIView *cell) {
     // Keep the ownership marker on the detached grid so a late callback
     // cannot accidentally fall through to the host handler.
     objc_setAssociatedObject(cell,&MirrorGridCellKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    MirrorSelectionRestoreRowFeedback(row);
     if (row.selectionFeedbackGesture) row.selectionFeedbackGesture.enabled=row.selectionFeedbackWasEnabled;
     [row.selectionOverlay removeFromSuperview];
-    MirrorSelectionRestoreRowFeedback(row);
     [row.grid removeFromSuperview];
     for (UIView *view in row.hiddenViews.keyEnumerator)
         view.hidden = [[row.hiddenViews objectForKey:view] boolValue];

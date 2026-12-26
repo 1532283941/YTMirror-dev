@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.85-dev
+
+- Test the existing grid feedback controller's native trigger and hide methods for selection only. Drop the previous visibility forcing and cell fallback; bounded one-shot lifecycle samples. Keep layout tuner with recorded defaults and validated player menu unchanged.
+
 ## 0.4.84-dev
 
 - Keep validated button-free playback unchanged. Stack the two equal-width native pills vertically, select/cancel control fixed at bottom, clear above when selected. Reserve identical scroll inset in both modes, unify layout controls. Add bounded read-only feedback lifecycle diagnostics on native controls attached to plugin memory cards in ordinary mode; no playlist probe or invented feedback view.

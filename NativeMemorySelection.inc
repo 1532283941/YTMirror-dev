@@ -3,7 +3,6 @@ static YTMirrorSearchState *MirrorSelectionState(UIViewController *settings) {
     if (!settings || settings!=MirrorGridSettings) return nil;
     return objc_getAssociatedObject(settings,&MirrorSearchStateKey);
 }
-#include "NativeMemoryFeedbackProbe.inc"
 // Use the same native slide exit as the single-clear handler. Limit the
 // observer to visible, still-bound plugin rows in this exact collection.
 static NSArray<YTMirrorNativeRow *> *MirrorExpandedMemoryRows(YTMirrorSearchState *state) {
@@ -45,7 +44,7 @@ static BOOL MirrorSelectionCellFeedbackValue(UIView *cell,BOOL value){
     YTMirrorNativeRow *row=objc_getAssociatedObject(cell,&MirrorGridCellKey);
     YTMirrorSearchState *state=MirrorSelectionState(row.settings);
     if(!row.selectionOverlay || !MirrorGridIsCurrent(row) || !state.selecting)return value;
-    return row.selectionCellFallback && [state.selectedIDs containsObject:row.videoID];
+    return NO; // Keep the outer cell from creating a second feedback layer.
 }
 static BOOL MirrorSelectionEnabled(UIViewController *settings) {
     return MirrorSelectionState(settings).selecting;
@@ -194,27 +193,80 @@ static void MirrorSelectionUpdateBar(YTMirrorSearchState *state){
     state.selectionButton.accessibilityLabel=state.selecting?@"\u53d6\u6d88":@"\u9009\u62e9";
     MirrorSelectionPositionButtons(state);
 }
-static void MirrorSelectionRestoreRowFeedback(YTMirrorNativeRow *row){
-    UIView *view=row.selectionFeedbackView;
-    if(row.selectionFeedbackOwned && view){view.alpha=row.selectionFeedbackAlpha;view.hidden=row.selectionFeedbackHidden;}
-    row.selectionFeedbackOwned=NO;row.selectionFeedbackView=nil;
-    BOOL fallback=row.selectionCellFallback;row.selectionCellFallback=NO;
-    if(fallback && [row.cell isKindOfClass:UICollectionViewCell.class])[(UICollectionViewCell *)row.cell setHighlighted:NO];
-}
-static UIView *MirrorSelectionNativeFeedback(YTMirrorNativeRow *row){
+// Only the plugin-owned video grid controller is driven; no layout/color mutation,
+// synthetic gesture, outer-cell highlight fallback or periodic reactivation.
+static id MirrorSelectionFeedbackController(YTMirrorNativeRow *row){
+    if(!row.grid || ![objc_getAssociatedObject(row.grid,&MirrorGridOwnedKey) boolValue])return nil;
     id controller=MirrorReadObjectIvar(row.grid,"_touchFeedbackController");
-    id native=Get(controller,@"touchFeedbackView");
-    Class cls=NSClassFromString(@"YTTouchFeedbackView");
-    if(!cls || ![native isKindOfClass:cls] || ![native isKindOfClass:UIView.class])return nil;
-    UIView *view=native;
-    // Only use a native feedback view already attached by the host.
-    if(!view.superview || ![view isDescendantOfView:row.cell] || CGRectIsEmpty(view.bounds))return nil;
-    return view;
+    Class cls=NSClassFromString(@"YTTouchFeedbackController");
+    if(!cls || ![controller isKindOfClass:cls] ||
+       !MirrorMethodSignature(controller,NSSelectorFromString(@"triggerTouchBegan"),2,'v') ||
+       !MirrorMethodSignature(controller,NSSelectorFromString(@"hideTouchFeedbackView"),2,'v'))return nil;
+    return controller;
+}
+static void MirrorSelectionFeedbackSnapshot(YTMirrorNativeRow *row,id controller,NSString *stage){
+    static NSUInteger samples;
+    if(samples++>=180)return;
+    @try {
+        id raw=Get(controller,@"touchFeedbackView");
+        Class cls=NSClassFromString(@"YTTouchFeedbackView");
+        UIView *view=(cls && [raw isKindOfClass:cls] && [raw isKindOfClass:UIView.class])?raw:nil;
+        id rawFill=Get(view,@"fillLayer");
+        CALayer *fill=[rawFill isKindOfClass:CALayer.class]?rawFill:nil;
+        CALayer *presentation=fill.presentationLayer;
+        BOOL attached=view.superview && [view isDescendantOfView:row.cell];
+        id gesture=MirrorReadObjectIvar(controller,"_gestureRecognizer");
+        MirrorMenuLogEvent([NSString stringWithFormat:@"SELECTION %@ controller=%@ view=%@ attached=%d parent=%@ bounds=%@ hidden=%d alpha=%.2f fill=%@ fillHidden=%d fillOpacity=%.2f fillPresentation=%.2f gesture=%ld",
+            stage,MirrorMenuClass(controller),MirrorMenuClass(view),attached,MirrorMenuClass(view.superview),
+            NSStringFromCGRect(view.bounds),view.hidden,view.alpha,MirrorMenuClass(fill),
+            fill.hidden,fill?fill.opacity:-1,presentation?presentation.opacity:-1,
+            [gesture isKindOfClass:UIGestureRecognizer.class]?(long)((UIGestureRecognizer *)gesture).state:-1L]);
+    } @catch(__unused NSException *error){MirrorMenuLogEvent(@"SELECTION snapshot exception");}
+}
+static void MirrorSelectionRestoreRowFeedback(YTMirrorNativeRow *row){
+    if(!row.selectionFeedbackAttempted)return;
+    id controller=row.selectionFeedbackController;
+    BOOL owned=row.selectionFeedbackOwned;
+    // Clear ownership before native calls, including any synchronous relayout.
+    row.selectionFeedbackGeneration++;
+    row.selectionFeedbackOwned=NO;row.selectionFeedbackAttempted=NO;row.selectionFeedbackController=nil;
+    if(!owned || !controller || controller!=MirrorSelectionFeedbackController(row))return;
+    @try{
+        ((void(*)(id,SEL))objc_msgSend)(controller,NSSelectorFromString(@"hideTouchFeedbackView"));
+        MirrorSelectionFeedbackSnapshot(row,controller,@"after native hide");
+    } @catch(__unused NSException *error){MirrorMenuLogEvent(@"SELECTION native hide exception");}
+}
+static void MirrorSelectionShowRowFeedback(YTMirrorNativeRow *row){
+    if(row.selectionFeedbackAttempted || !row.grid.window || !MirrorGridIsCurrent(row))return;
+    id controller=MirrorSelectionFeedbackController(row);
+    row.selectionFeedbackAttempted=YES;row.selectionFeedbackController=controller;
+    NSUInteger generation=++row.selectionFeedbackGeneration;
+    if(!controller){MirrorMenuLogEvent(@"SELECTION native controller unavailable");return;}
+    MirrorSelectionFeedbackSnapshot(row,controller,@"before native trigger");
+    @try{
+        // Mark first to guard against reentrant layout. No touch gesture is simulated.
+        row.selectionFeedbackOwned=YES;
+        ((void(*)(id,SEL))objc_msgSend)(controller,NSSelectorFromString(@"triggerTouchBegan"));
+    } @catch(__unused NSException *error){MirrorMenuLogEvent(@"SELECTION native trigger exception");}
+    MirrorSelectionFeedbackSnapshot(row,controller,@"after native trigger");
+    // Read-only one-shot samples: never keep the view alive or force it visible.
+    __weak YTMirrorNativeRow *weakRow=row;
+    for(NSNumber *delay in @[@0.35,@1.2]){
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            YTMirrorNativeRow *current=weakRow;
+            if(!current || current.selectionFeedbackGeneration!=generation ||
+               !current.selectionFeedbackOwned || !MirrorGridIsCurrent(current) ||
+               !current.grid.window)return;
+            YTMirrorSearchState *state=MirrorSelectionState(current.settings);
+            if(!state.selecting || ![state.selectedIDs containsObject:current.videoID])return;
+            MirrorSelectionFeedbackSnapshot(current,current.selectionFeedbackController,
+                [NSString stringWithFormat:@"%.2fs after native trigger",delay.doubleValue]);
+        });
+    }
 }
 static void MirrorSelectionRow(YTMirrorNativeRow *row){
     YTMirrorSearchState *state=MirrorSelectionState(row.settings);UIView *container=row.grid.superview;
     if(!container)return;
-    if(!state.selecting)MirrorFeedbackProbeObserve(row);
     if(!state.selecting || !MirrorGridIsCurrent(row)){
         if(row.selectionOverlay){
             [row.selectionOverlay removeFromSuperview];row.selectionOverlay=nil;
@@ -236,23 +288,10 @@ static void MirrorSelectionRow(YTMirrorNativeRow *row){
             row.selectionFeedbackGesture=gesture;row.selectionFeedbackWasEnabled=row.selectionFeedbackGesture.enabled;row.selectionFeedbackGesture.enabled=NO;
         }
     }
-    BOOL checked=[state.selectedIDs containsObject:row.videoID];UIView *native=MirrorSelectionNativeFeedback(row);
-    if(!checked || (row.selectionFeedbackOwned && row.selectionFeedbackView!=native))MirrorSelectionRestoreRowFeedback(row);
-    if(checked && native){
-        if(row.selectionCellFallback){row.selectionCellFallback=NO;if([row.cell isKindOfClass:UICollectionViewCell.class])[(UICollectionViewCell *)row.cell setHighlighted:NO];}
-        if(!row.selectionFeedbackOwned){row.selectionFeedbackView=native;row.selectionFeedbackAlpha=native.alpha;row.selectionFeedbackHidden=native.hidden;row.selectionFeedbackOwned=YES;}
-        if(native.hidden)native.hidden=NO;if(native.alpha<.99)native.alpha=1;
-    }else if(checked && [row.cell isKindOfClass:UICollectionViewCell.class]){
-        row.selectionCellFallback=YES;
-        if(![(UICollectionViewCell *)row.cell isHighlighted])[(UICollectionViewCell *)row.cell setHighlighted:YES];
-    }
-    if(checked && !row.selectionFeedbackReported){
-        row.selectionFeedbackReported=YES;
-        id controller=MirrorReadObjectIvar(row.grid,"_touchFeedbackController");id candidate=Get(controller,@"touchFeedbackView");
-        if([candidate isKindOfClass:UIView.class]){UIView *v=candidate;MirrorMenuLogEvent([NSString stringWithFormat:@"FEEDBACK candidate=%@ parent=%@ bounds=%@ hidden=%d alpha=%.2f",MirrorMenuClass(v),MirrorMenuClass(v.superview),NSStringFromCGRect(v.bounds),v.hidden,v.alpha]);}
-        else MirrorMenuLogEvent([NSString stringWithFormat:@"FEEDBACK controller=%@ candidate=%@",MirrorMenuClass(controller),MirrorMenuClass(candidate)]);
-        MirrorMenuLogEvent([NSString stringWithFormat:@"SELECTION native-feedback=%@ fallback=%d frame=%@ alpha=%.2f",native?MirrorMenuClass(native):@"unattached-or-nil",row.selectionCellFallback,NSStringFromCGRect(native.frame),native.alpha]);
-    }
+    BOOL checked=[state.selectedIDs containsObject:row.videoID];
+    if(checked)MirrorSelectionShowRowFeedback(row);
+    else MirrorSelectionRestoreRowFeedback(row);
+    if(!MirrorGridIsCurrent(row) || !row.selectionOverlay || row.selectionOverlay.superview!=container)return;
     row.selectionOverlay.frame=container.bounds;
     row.selectionOverlay.accessibilityLabel=MirrorRecords()[row.videoID][@"title"] ?: @"\u89c6\u9891";
     row.selectionOverlay.accessibilityTraits=UIAccessibilityTraitButton|(checked?UIAccessibilityTraitSelected:0);
