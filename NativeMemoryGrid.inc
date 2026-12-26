@@ -16,9 +16,15 @@ static BOOL MirrorGridActionInstalled, MirrorGridDeleting, MirrorGridReloadSched
 static BOOL MirrorSelectionEnabled(UIViewController *settings);
 static void MirrorSelectionRow(YTMirrorNativeRow *row);
 static void MirrorSelectionToggleRow(YTMirrorNativeRow *row);
+static void MirrorSelectionRestoreRowFeedback(YTMirrorNativeRow *row);
 @interface YTMirrorNativeRow : NSObject
 @property(nonatomic,strong) UIButton *selectionOverlay;
-@property(nonatomic,strong) UIView *selectionMark;
+@property(nonatomic,weak) UIView *selectionFeedbackView;
+@property(nonatomic) CGFloat selectionFeedbackAlpha;
+@property(nonatomic) BOOL selectionFeedbackHidden;
+@property(nonatomic) BOOL selectionFeedbackOwned;
+@property(nonatomic) BOOL selectionCellFallback;
+@property(nonatomic) BOOL selectionFeedbackReported;
 @property(nonatomic,weak) UIGestureRecognizer *selectionFeedbackGesture;
 @property(nonatomic) BOOL selectionFeedbackWasEnabled;
 - (void)selectTapped:(id)sender;
@@ -57,7 +63,7 @@ static void MirrorNativeGridReset(UIView *cell) {
     objc_setAssociatedObject(cell,&MirrorGridCellKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (row.selectionFeedbackGesture) row.selectionFeedbackGesture.enabled=row.selectionFeedbackWasEnabled;
     [row.selectionOverlay removeFromSuperview];
-    [row.selectionMark removeFromSuperview];
+    MirrorSelectionRestoreRowFeedback(row);
     [row.grid removeFromSuperview];
     for (UIView *view in row.hiddenViews.keyEnumerator)
         view.hidden = [[row.hiddenViews objectForKey:view] boolValue];
@@ -216,7 +222,7 @@ static BOOL MirrorInstallGridAction(void) {
             BOOL lastVisible=[Get(section,@"items") count]==1;
             MirrorGridDeleting = YES;
             MirrorForget(@[row.videoID]);
-            MirrorSyncMemoryBadges();
+            
             {
                 // Keep the remaining mappings stable, including legacy rows.
                 // Only this plugin-owned item is removed from the active section.
@@ -409,7 +415,7 @@ static BOOL MirrorNativeGridLayout(UIView *cell) {
         if (![row.hiddenViews objectForKey:view]) [row.hiddenViews setObject:@(view.hidden) forKey:view];
         view.hidden=YES;
     }
-    if (!MirrorSelectionEnabled(row.settings) && !CGRectEqualToRect(row.grid.frame,container.bounds)) row.grid.frame=container.bounds;
+    if (!CGRectEqualToRect(row.grid.frame,container.bounds)) row.grid.frame=container.bounds;
     [container bringSubviewToFront:row.grid];
     [row.grid layoutIfNeeded];
     MirrorGridNormalizeFeedback(row);

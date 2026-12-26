@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.83-dev
+
+- Remove player overlay controls, button state/badges and UI-specific hooks; refresh real playback sessions independently. Preserve menu operations and previews. Memory list selection no longer indents cards or draws checkmarks; test existing native feedback view first, native cell highlight fallback only. Remove select all. Full-width native select pill, left exit and right red clear/count. Temporary live point-value tuner and bounded diagnostics.
+
 ## 0.4.82-dev
 
 - Use native row title/image only, directly adjust their font and layout, prepend mirror and save-memory actions, and use brain.head.profile for memory. Apply switch changes before native dismissal and row changes in the observed dialog tap path (touch-up/native callback fallback); one execution per action. Record action order and native row metrics. Keep tested playback and legacy player controls unchanged.

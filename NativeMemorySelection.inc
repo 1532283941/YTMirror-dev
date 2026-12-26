@@ -40,9 +40,11 @@ static void MirrorCloseMemorySwipes(YTMirrorSearchState *state,NSString *reason)
         }
     }
 }
-static BOOL MirrorSelectionSuppressCellFeedback(UIView *cell) {
+static BOOL MirrorSelectionCellFeedbackValue(UIView *cell,BOOL value){
     YTMirrorNativeRow *row=objc_getAssociatedObject(cell,&MirrorGridCellKey);
-    return row.selectionOverlay!=nil && MirrorGridIsCurrent(row) && MirrorSelectionState(row.settings).selecting;
+    YTMirrorSearchState *state=MirrorSelectionState(row.settings);
+    if(!row.selectionOverlay || !MirrorGridIsCurrent(row) || !state.selecting)return value;
+    return row.selectionCellFallback && [state.selectedIDs containsObject:row.videoID];
 }
 static BOOL MirrorSelectionEnabled(UIViewController *settings) {
     return MirrorSelectionState(settings).selecting;
@@ -62,24 +64,30 @@ static NSSet<NSString *> *MirrorSelectionVisibleIDs(YTMirrorSearchState *state) 
 @end
 @implementation YTMirrorFloatingSelectionBar
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIView *hit=[super hitTest:point withEvent:event];
-    return hit==self?nil:hit;
+    if(self.hidden || self.alpha<.01 || !self.userInteractionEnabled || !CGRectContainsPoint(self.bounds,point))return nil;
+    for(UIView *v in self.subviews.reverseObjectEnumerator){
+        if([v isKindOfClass:UIButton.class] && !v.hidden && v.alpha>=.01 && v.userInteractionEnabled &&
+           ((UIButton *)v).enabled && CGRectContainsPoint(v.bounds,[v convertPoint:point fromView:self]))return v;
+    }
+    return nil;
+
 }
 @end
 static char MirrorPillStyleKey, MirrorPillStyleResultKey;
-static char MirrorButtonSymbolKey, MirrorButtonMissingSymbolKey;
-static const CGFloat MirrorFloatingSymbolSize=22, MirrorFloatingSymbolGap=8, MirrorFloatingClearPadding=16;
+static char MirrorButtonSymbolKey, MirrorButtonMissingSymbolKey, MirrorButtonSymbolSizeKey;
+
 // All floating controls use native textButton. The Clear count is dynamic.
 // When a system symbol is unavailable, keep the original accessible title.
 static void MirrorSelectionSetContent(UIButton *button,NSString *symbol,NSString *title,NSString *fallback,NSString *accessibility) {
     if (!button) return;
     NSString *previous=objc_getAssociatedObject(button,&MirrorButtonSymbolKey);
     UIImage *image=[button imageForState:UIControlStateNormal];
-    if (![previous isEqual:symbol] || (!image && ![objc_getAssociatedObject(button,&MirrorButtonMissingSymbolKey) boolValue])) {
-        UIImageSymbolConfiguration *configuration=[UIImageSymbolConfiguration configurationWithPointSize:MirrorFloatingSymbolSize weight:UIImageSymbolWeightRegular];
+    if ([objc_getAssociatedObject(button,&MirrorButtonSymbolSizeKey) doubleValue]!=MirrorLayoutValues[MLIcon] || ![previous isEqual:symbol] || (!image && ![objc_getAssociatedObject(button,&MirrorButtonMissingSymbolKey) boolValue])) {
+        UIImageSymbolConfiguration *configuration=[UIImageSymbolConfiguration configurationWithPointSize:MirrorLayoutValues[MLIcon] weight:UIImageSymbolWeightRegular];
         image=[[UIImage systemImageNamed:symbol withConfiguration:configuration] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
         [button setImage:image forState:UIControlStateNormal];
         objc_setAssociatedObject(button,&MirrorButtonSymbolKey,symbol,OBJC_ASSOCIATION_COPY_NONATOMIC);
+        objc_setAssociatedObject(button,&MirrorButtonSymbolSizeKey,@(MirrorLayoutValues[MLIcon]),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(button,&MirrorButtonMissingSymbolKey,@(image==nil),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     NSString *display=image?title:fallback;
@@ -88,25 +96,13 @@ static void MirrorSelectionSetContent(UIButton *button,NSString *symbol,NSString
     button.accessibilityLabel=accessibility;
     // Leave native content insets and layout untouched.
 }
-static char MirrorToggleWidthKey;
-static void MirrorConfigureToggle(UIButton *button,NSString *normal,NSString *selected) {
+static void MirrorConfigureToggle(UIButton *button,NSString *normal,NSString *selected){
     [button setTitle:normal forState:UIControlStateNormal];
     [button setTitle:selected forState:UIControlStateSelected];
     [button setTitle:selected forState:UIControlStateSelected|UIControlStateHighlighted];
     button.accessibilityLabel=normal;
-    // Measure both text states once, keeping the same native button and feedback.
-    UIFont *font=[button.titleLabel.font fontWithSize:MirrorButtonFontSize] ?: [UIFont systemFontOfSize:MirrorButtonFontSize];
-    CGFloat label=MAX([normal sizeWithAttributes:@{NSFontAttributeName:font}].width,
-                      [selected sizeWithAttributes:@{NSFontAttributeName:font}].width);
-    CGFloat floorWidth=MAX(MirrorButtonHeight,ceil(label)+MirrorButtonTextAllowance);
-    button.selected=NO;
-    CGFloat nativeNormal=[button sizeThatFits:CGSizeMake(240,MirrorButtonHeight)].width;
-    button.selected=YES;
-    CGFloat nativeSelected=[button sizeThatFits:CGSizeMake(240,MirrorButtonHeight)].width;
-    button.selected=NO;
-    CGFloat nativeWidth=MAX(nativeNormal,nativeSelected);
-    if (!isfinite(nativeWidth) || nativeWidth>=240) nativeWidth=0;
-    objc_setAssociatedObject(button,&MirrorToggleWidthKey,@(MAX(floorWidth,nativeWidth)),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    button.contentHorizontalAlignment=UIControlContentHorizontalAlignmentCenter;
+    button.contentVerticalAlignment=UIControlContentVerticalAlignmentCenter;
 }
 // Native textButton is retained, but its optional host shadow is explicitly off.
 static void MirrorSelectionDisableShadow(UIButton *button) {
@@ -122,11 +118,11 @@ static BOOL MirrorSelectionApplyPill(UIButton *button, BOOL red, UIUserInterface
     NSMethodSignature *sig=[button methodSignatureForSelector:setter];
     if (!cls || ![button isKindOfClass:cls] || !MirrorMethodSignature(button,setter,4,'v') ||
         [sig getArgumentTypeAtIndex:2][0]!='@' || [sig getArgumentTypeAtIndex:3][0]!='@') return NO;
-    NSArray *key=@[@(theme),@(button.enabled)];
+    NSArray *key=@[@(theme),@(button.enabled),@(MirrorLayoutValues[MLFont])];
     if ([objc_getAssociatedObject(button,&MirrorPillStyleKey) isEqual:key])
         return [objc_getAssociatedObject(button,&MirrorPillStyleResultKey) boolValue];
-    UIColor *foreground=UIColor.whiteColor;
-    UIColor *background=red?[UIColor colorWithRed:1 green:0 blue:0.2 alpha:1]:[UIColor colorWithRed:22.0/255.0 green:137.0/255.0 blue:230.0/255.0 alpha:1];
+    UIColor *foreground=(red || theme!=UIUserInterfaceStyleDark)?UIColor.whiteColor:UIColor.blackColor;
+    UIColor *background=red?[UIColor colorWithRed:1 green:0 blue:0.2 alpha:1]:(theme==UIUserInterfaceStyleDark?UIColor.whiteColor:UIColor.blackColor);
     BOOL success=NO;
     @try {
 
@@ -137,8 +133,8 @@ static BOOL MirrorSelectionApplyPill(UIButton *button, BOOL red, UIUserInterface
         [button setTitleColor:foreground forState:UIControlStateSelected|UIControlStateHighlighted];
         button.tintColor=foreground;
         UIFont *font=button.titleLabel.font;
-        if (font && fabs(font.pointSize-MirrorButtonFontSize)>.01)
-            button.titleLabel.font=[font fontWithSize:MirrorButtonFontSize];
+        if (font && fabs(font.pointSize-MirrorLayoutValues[MLFont])>.01)
+            button.titleLabel.font=[font fontWithSize:MirrorLayoutValues[MLFont]];
         [button setTitleColor:UIColor.tertiaryLabelColor forState:UIControlStateDisabled];
         MirrorSelectionDisableShadow(button);
         success=YES;
@@ -148,151 +144,123 @@ static BOOL MirrorSelectionApplyPill(UIButton *button, BOOL red, UIUserInterface
     objc_setAssociatedObject(button,&MirrorPillStyleResultKey,@(success),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return success;
 }
-static void MirrorSelectionApplyFloatingStyle(YTMirrorSearchState *state) {
+static void MirrorSelectionApplyFloatingStyle(YTMirrorSearchState *state){
     UIUserInterfaceStyle theme=state.operationBar.traitCollection.userInterfaceStyle;
     BOOL a=MirrorSelectionApplyPill(state.selectionButton,NO,theme);
-    BOOL b=MirrorSelectionApplyPill(state.selectAllButton,NO,theme);
-    BOOL c=MirrorSelectionApplyPill(state.clearButton,YES,theme);
-    state.floatingButtonsReady=a&&b&&c;
+    BOOL b=MirrorSelectionApplyPill(state.clearButton,YES,theme);
+    state.floatingButtonsReady=a&&b;
 }
-static CGFloat MirrorSelectionButtonWidth(UIButton *button) {
-    NSNumber *toggleWidth=objc_getAssociatedObject(button,&MirrorToggleWidthKey);
-    if (toggleWidth) return toggleWidth.doubleValue;
-    CGSize size=[button sizeThatFits:CGSizeMake(240,MirrorButtonHeight)];
-    CGFloat label=[button.currentTitle sizeWithAttributes:@{NSFontAttributeName:button.titleLabel.font ?: [UIFont systemFontOfSize:16]}].width;
-    UIImage *image=[button imageForState:UIControlStateNormal];
-    if (image) {
-        CGFloat imageWidth=MAX(MirrorFloatingSymbolSize,image.size.width);
-        // The previous fixed-width estimate omitted the host's 16-point margins.
-        // Prefer its measured width, with an independently measured content floor.
-        CGFloat intrinsic=button.intrinsicContentSize.width;
-        CGFloat floorWidth=ceil(imageWidth+MirrorFloatingSymbolGap+ceil(label)+2*MirrorFloatingClearPadding);
-        CGFloat nativeWidth=MAX(size.width,intrinsic>0 && isfinite(intrinsic)?intrinsic:0);
-        if (!isfinite(nativeWidth) || nativeWidth>240) nativeWidth=0;
-        return MAX(MirrorButtonHeight,MIN(240,MAX(nativeWidth,floorWidth)));
-    }
-    return MAX(44,MIN(240,MAX(size.width,ceil(label)+MirrorButtonTextAllowance)));
+static void MirrorPlacePill(UIButton *button,CGRect frame){
+    if(!button)return;
+    // Bounds/center remain valid while the native press animation scales transform.
+    CGRect bounds=button.bounds;bounds.size=frame.size;
+    CGPoint center=CGPointMake(CGRectGetMidX(frame),CGRectGetMidY(frame));
+    if(!CGRectEqualToRect(bounds,button.bounds))button.bounds=bounds;
+    if(!CGPointEqualToPoint(center,button.center))button.center=center;
 }
-static void MirrorSelectionPositionButtons(YTMirrorSearchState *state) {
-    if (!state.operationBar) return;
-    UIView *bar=state.operationBar;
-    CGRect b=bar.bounds, window=MirrorButtonWindowRect(bar);
-    CGFloat h=MirrorButtonHeight;
-    CGFloat right=MirrorButtonClamp(CGRectGetMaxX(window)-MirrorButtonSideInset,CGRectGetMinX(b)+44,CGRectGetMaxX(b));
-    CGFloat left=MirrorButtonClamp(CGRectGetMinX(window)+MirrorButtonSideInset,CGRectGetMinX(b),CGRectGetMaxX(b)-44);
-    CGFloat ry=MirrorButtonClamp(CGRectGetMaxY(window)-MirrorButtonBottomInset-h,CGRectGetMinY(b),CGRectGetMaxY(b)-h);
-    CGFloat ly=MirrorButtonClamp(CGRectGetMaxY(window)-MirrorButtonBottomInset-h,CGRectGetMinY(b),CGRectGetMaxY(b)-h);
-    CGFloat sw=MirrorSelectionButtonWidth(state.selectionButton);
-    CGFloat select=MirrorSelectionButtonWidth(state.selectAllButton);
-    CGFloat clear=MirrorSelectionButtonWidth(state.clearButton);
-    // Preserve both toggle widths in normal operation; use less gap only if needed.
+static void MirrorSelectionPositionButtons(YTMirrorSearchState *state){
+    UIView *bar=state.operationBar;if(!bar)return;
+    CGRect b=bar.bounds,window=MirrorButtonWindowRect(bar);
+    CGFloat left=MirrorButtonClamp(CGRectGetMinX(window)+MirrorLayoutValues[MLLeft],CGRectGetMinX(b),CGRectGetMaxX(b)-44);
+    CGFloat right=MirrorButtonClamp(CGRectGetMaxX(window)-MirrorLayoutValues[MLRight],left+44,CGRectGetMaxX(b));
     CGFloat span=right-left;
-    CGFloat gap=MirrorButtonClamp(MirrorButtonGap,0,MAX(0,span-sw-select-clear-8));
-    if (span<sw+select+clear+gap+8) {
-        // On very narrow windows reduce unused outer spacing before clipping text.
-        left=CGRectGetMinX(b);
-        right=CGRectGetMaxX(b);
-        span=right-left;
-        gap=MirrorButtonClamp(MirrorButtonGap,0,MAX(0,span-sw-select-clear-8));
+    if(state.selecting && span<100){left=CGRectGetMinX(b);right=CGRectGetMaxX(b);span=right-left;}
+    CGFloat gap=MIN(MirrorLayoutValues[MLGap],MAX(0,span-88));
+    CGFloat sw=MirrorLayoutValues[MLSelectWidth]>0?MirrorButtonClamp(MirrorLayoutValues[MLSelectWidth],44,span):span;
+    CGFloat ew=0,cw=0;
+    if(state.selecting){
+        CGFloat available=MAX(88,span-gap),e=MirrorLayoutValues[MLExitWidth],c=MirrorLayoutValues[MLClearWidth];
+        CGFloat label=[state.clearButton.currentTitle sizeWithAttributes:@{NSFontAttributeName:state.clearButton.titleLabel.font ?: [UIFont systemFontOfSize:MirrorLayoutValues[MLFont]]}].width;
+        CGFloat minClear=MIN(available-44,MAX(44,ceil(label)+MirrorLayoutValues[MLIcon]+40));
+        ew=e>0?MirrorButtonClamp(e,44,available-minClear):(c>0?available-MirrorButtonClamp(c,minClear,available-44):MirrorButtonClamp(floor(available/2),44,available-minClear));
+        cw=c>0?MirrorButtonClamp(c,minClear,available-ew):available-ew;
     }
-    sw=MIN(sw,MAX(44,span-44));
-    select=MIN(select,MAX(44,span-sw-gap-44-8));
-    clear=MIN(clear,MAX(44,span-sw-select-gap-8));
-    NSArray<UIButton *> *buttons=@[state.selectionButton,state.selectAllButton,state.clearButton];
-    CGRect frames[]={CGRectMake(right-sw,ry,sw,h),CGRectMake(right-sw-gap-select,ry,select,h),CGRectMake(left,ly,clear,h)};
-    for (NSUInteger i=0;i<buttons.count;i++) {
-        UIButton *button=buttons[i];
-        if (!CGRectEqualToRect(button.frame,frames[i]) && CGAffineTransformIsIdentity(button.transform))
-            button.frame=frames[i];
-    }
+    CGFloat bottom=MIN(CGRectGetMaxY(b),CGRectGetMaxY(window)-MirrorLayoutValues[MLBottom]);
+    CGFloat sh=MirrorLayoutValues[state.selecting?MLExitHeight:MLSelectHeight],ch=MirrorLayoutValues[MLClearHeight];
+    CGFloat mainW=state.selecting?ew:sw;
+    CGRect mainFrame=CGRectMake(state.selecting?left:left+(span-mainW)/2,MirrorButtonClamp(bottom-sh,CGRectGetMinY(b),CGRectGetMaxY(b)-sh),mainW,sh);
+    CGRect clearFrame=CGRectMake(right-cw,MirrorButtonClamp(bottom-ch,CGRectGetMinY(b),CGRectGetMaxY(b)-ch),cw,ch);
+    MirrorPlacePill(state.selectionButton,mainFrame);
+    if(state.selecting)MirrorPlacePill(state.clearButton,clearFrame);
 }
-static void MirrorSelectionUpdateBar(YTMirrorSearchState *state) {
+static void MirrorSelectionUpdateBar(YTMirrorSearchState *state){
     MirrorRefreshSearchPlaceholder(state);
     NSUInteger count=state.selectedIDs.count;
-    NSSet *visible=MirrorSelectionVisibleIDs(state);
-    BOOL all=state.selecting && visible.count && [visible isSubsetOfSet:state.selectedIDs ?: [NSSet set]];
     state.selectionButton.hidden=NO;
     BOOL canSelect=state.selecting || RememberedVideos().count>0;
-    if (state.selectionButton.enabled!=canSelect) state.selectionButton.enabled=canSelect;
-    state.selectAllButton.hidden=!state.selecting;
-    BOOL canSelectAll=state.selecting && visible.count>0;
-    if (state.selectAllButton.enabled!=canSelectAll) state.selectAllButton.enabled=canSelectAll;
+    if(state.selectionButton.enabled!=canSelect)state.selectionButton.enabled=canSelect;
     state.clearButton.hidden=!state.selecting || count==0;
     BOOL canClear=state.selecting && count>0;
-    if (state.clearButton.enabled!=canClear) state.clearButton.enabled=canClear;
-    NSString *clearTitle=[NSString stringWithFormat:@"清除 %lu",(unsigned long)count];
-    NSString *countTitle=[NSString stringWithFormat:@"%lu",(unsigned long)count];
-    MirrorSelectionSetContent(state.clearButton,@"trash.fill",countTitle,clearTitle,clearTitle);
-    // Apply colors before changing state; cache excludes the current title.
+    if(state.clearButton.enabled!=canClear)state.clearButton.enabled=canClear;
+    NSString *clearTitle=[NSString stringWithFormat:@"\u6e05\u9664 %lu",(unsigned long)count];
+    MirrorSelectionSetContent(state.clearButton,@"trash.fill",[NSString stringWithFormat:@"%lu",(unsigned long)count],clearTitle,clearTitle);
     MirrorSelectionApplyFloatingStyle(state);
-    if (state.selectionButton.selected!=state.selecting) state.selectionButton.selected=state.selecting;
-    if (state.selectAllButton.selected!=all) state.selectAllButton.selected=all;
-    state.selectionButton.accessibilityLabel=state.selecting?@"退出":@"选择";
-    state.selectAllButton.accessibilityLabel=all?@"取消全选":@"全选";
+    if(state.selectionButton.selected!=state.selecting)state.selectionButton.selected=state.selecting;
+    state.selectionButton.accessibilityLabel=state.selecting?@"\u9000\u51fa":@"\u9009\u62e9";
     MirrorSelectionPositionButtons(state);
 }
-static void MirrorSelectionRow(YTMirrorNativeRow *row) {
-    YTMirrorSearchState *state=MirrorSelectionState(row.settings);
-    UIView *container=row.grid.superview;
-    if (!container) return;
-    if (!state.selecting || !MirrorGridIsCurrent(row)) {
-        if (row.selectionOverlay) {
-            if (row.selectionFeedbackGesture) row.selectionFeedbackGesture.enabled=row.selectionFeedbackWasEnabled;
-            row.selectionFeedbackGesture=nil;
-            [row.selectionOverlay removeFromSuperview]; row.selectionOverlay=nil;
-            [row.selectionMark removeFromSuperview]; row.selectionMark=nil;
-            row.grid.userInteractionEnabled=YES;
-            row.grid.frame=container.bounds;
-            [row.grid setNeedsLayout];
+static void MirrorSelectionRestoreRowFeedback(YTMirrorNativeRow *row){
+    UIView *view=row.selectionFeedbackView;
+    if(row.selectionFeedbackOwned && view){view.alpha=row.selectionFeedbackAlpha;view.hidden=row.selectionFeedbackHidden;}
+    row.selectionFeedbackOwned=NO;row.selectionFeedbackView=nil;
+    BOOL fallback=row.selectionCellFallback;row.selectionCellFallback=NO;
+    if(fallback && [row.cell isKindOfClass:UICollectionViewCell.class])[(UICollectionViewCell *)row.cell setHighlighted:NO];
+}
+static UIView *MirrorSelectionNativeFeedback(YTMirrorNativeRow *row){
+    id controller=MirrorReadObjectIvar(row.grid,"_touchFeedbackController");
+    id native=Get(controller,@"touchFeedbackView");
+    Class cls=NSClassFromString(@"YTTouchFeedbackView");
+    if(!cls || ![native isKindOfClass:cls] || ![native isKindOfClass:UIView.class])return nil;
+    UIView *view=native;
+    // Only use a native feedback view already attached by the host.
+    if(!view.superview || ![view isDescendantOfView:row.cell] || CGRectIsEmpty(view.bounds))return nil;
+    return view;
+}
+static void MirrorSelectionRow(YTMirrorNativeRow *row){
+    YTMirrorSearchState *state=MirrorSelectionState(row.settings);UIView *container=row.grid.superview;
+    if(!container)return;
+    if(!state.selecting || !MirrorGridIsCurrent(row)){
+        if(row.selectionOverlay){
+            [row.selectionOverlay removeFromSuperview];row.selectionOverlay=nil;
+            MirrorSelectionRestoreRowFeedback(row);
+            if(row.selectionFeedbackGesture)row.selectionFeedbackGesture.enabled=row.selectionFeedbackWasEnabled;
+            row.selectionFeedbackGesture=nil;row.grid.userInteractionEnabled=YES;
         }
         return;
     }
     row.grid.userInteractionEnabled=NO;
-    CGRect frame=container.bounds;
-    CGFloat leading=56;
-    CGRect gridFrame=CGRectMake(CGRectGetMinX(frame)+leading,CGRectGetMinY(frame),MAX(0,CGRectGetWidth(frame)-leading),CGRectGetHeight(frame));
-    if (!CGRectEqualToRect(row.grid.frame,gridFrame)) row.grid.frame=gridFrame;
-    if (!row.selectionOverlay) {
-        row.selectionOverlay=[UIButton buttonWithType:UIButtonTypeCustom];
-        row.selectionOverlay.backgroundColor=UIColor.clearColor;
-        row.selectionOverlay.adjustsImageWhenHighlighted=NO;
+    if(!CGRectEqualToRect(row.grid.frame,container.bounds))row.grid.frame=container.bounds;
+    if(!row.selectionOverlay){
+        row.selectionOverlay=[UIButton buttonWithType:UIButtonTypeCustom];row.selectionOverlay.backgroundColor=UIColor.clearColor;
         [row.selectionOverlay addTarget:row action:@selector(selectTapped:) forControlEvents:UIControlEventTouchUpInside];
         [container addSubview:row.selectionOverlay];
-        // The outer settings cell owns a separate native feedback gesture.
-        // Suspend only that class while the transparent selection overlay owns taps.
-        id feedback=MirrorReadObjectIvar(row.cell,"_touchFeedbackController");
-        id gesture=MirrorReadObjectIvar(feedback,"_gestureRecognizer");
-        Class feedbackGesture=NSClassFromString(@"YTTouchFeedbackGestureRecognizer");
-        if (feedbackGesture && [gesture isKindOfClass:feedbackGesture] && [gesture isKindOfClass:UIGestureRecognizer.class]) {
-            row.selectionFeedbackGesture=gesture;
-            row.selectionFeedbackWasEnabled=row.selectionFeedbackGesture.enabled;
-            row.selectionFeedbackGesture.enabled=NO;
+        id feedback=MirrorReadObjectIvar(row.cell,"_touchFeedbackController");id gesture=MirrorReadObjectIvar(feedback,"_gestureRecognizer");
+        Class cls=NSClassFromString(@"YTTouchFeedbackGestureRecognizer");
+        if(cls && [gesture isKindOfClass:cls] && [gesture isKindOfClass:UIGestureRecognizer.class]){
+            row.selectionFeedbackGesture=gesture;row.selectionFeedbackWasEnabled=row.selectionFeedbackGesture.enabled;row.selectionFeedbackGesture.enabled=NO;
         }
-        if ([row.cell isKindOfClass:UICollectionViewCell.class]) [(UICollectionViewCell *)row.cell setHighlighted:NO];
     }
-    BOOL checked=[state.selectedIDs containsObject:row.videoID];
-    NSString *marker=checked?@"YTMirror.Selected":@"YTMirror.Unselected";
-    if (![row.selectionMark.accessibilityIdentifier isEqual:marker]) {
-        [row.selectionMark removeFromSuperview];
-        // A native system image is a temporary reliable indicator while the
-        // real YouTube checkbox interface is being identified.
-        UIImageSymbolConfiguration *config=[UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightRegular];
-        UIImage *image=[UIImage systemImageNamed:checked?@"checkmark.circle.fill":@"circle" withConfiguration:config];
-        UIImageView *icon=[[UIImageView alloc] initWithImage:image];
-        icon.contentMode=UIViewContentModeScaleAspectFit;
-        icon.tintColor=checked?UIColor.systemBlueColor:(state.field.textColor ?: UIColor.secondaryLabelColor);
-        icon.accessibilityIdentifier=marker;
-        icon.userInteractionEnabled=NO;
-        row.selectionMark=icon;
-        [container addSubview:icon];
+    BOOL checked=[state.selectedIDs containsObject:row.videoID];UIView *native=MirrorSelectionNativeFeedback(row);
+    if(!checked || (row.selectionFeedbackOwned && row.selectionFeedbackView!=native))MirrorSelectionRestoreRowFeedback(row);
+    if(checked && native){
+        if(row.selectionCellFallback){row.selectionCellFallback=NO;if([row.cell isKindOfClass:UICollectionViewCell.class])[(UICollectionViewCell *)row.cell setHighlighted:NO];}
+        if(!row.selectionFeedbackOwned){row.selectionFeedbackView=native;row.selectionFeedbackAlpha=native.alpha;row.selectionFeedbackHidden=native.hidden;row.selectionFeedbackOwned=YES;}
+        if(native.hidden)native.hidden=NO;if(native.alpha<.99)native.alpha=1;
+    }else if(checked && [row.cell isKindOfClass:UICollectionViewCell.class]){
+        row.selectionCellFallback=YES;
+        if(![(UICollectionViewCell *)row.cell isHighlighted])[(UICollectionViewCell *)row.cell setHighlighted:YES];
     }
-    row.selectionMark.frame=CGRectMake((leading-24)/2,(CGRectGetHeight(frame)-24)/2,24,24);
-    row.selectionOverlay.frame=frame;
-    row.selectionOverlay.accessibilityLabel=MirrorRecords()[row.videoID][@"title"] ?: @"视频";
+    if(checked && !row.selectionFeedbackReported){
+        row.selectionFeedbackReported=YES;
+        id controller=MirrorReadObjectIvar(row.grid,"_touchFeedbackController");id candidate=Get(controller,@"touchFeedbackView");
+        if([candidate isKindOfClass:UIView.class]){UIView *v=candidate;MirrorMenuLogEvent([NSString stringWithFormat:@"FEEDBACK candidate=%@ parent=%@ bounds=%@ hidden=%d alpha=%.2f",MirrorMenuClass(v),MirrorMenuClass(v.superview),NSStringFromCGRect(v.bounds),v.hidden,v.alpha]);}
+        else MirrorMenuLogEvent([NSString stringWithFormat:@"FEEDBACK controller=%@ candidate=%@",MirrorMenuClass(controller),MirrorMenuClass(candidate)]);
+        MirrorMenuLogEvent([NSString stringWithFormat:@"SELECTION native-feedback=%@ fallback=%d frame=%@ alpha=%.2f",native?MirrorMenuClass(native):@"unattached-or-nil",row.selectionCellFallback,NSStringFromCGRect(native.frame),native.alpha]);
+    }
+    row.selectionOverlay.frame=container.bounds;
+    row.selectionOverlay.accessibilityLabel=MirrorRecords()[row.videoID][@"title"] ?: @"\u89c6\u9891";
     row.selectionOverlay.accessibilityTraits=UIAccessibilityTraitButton|(checked?UIAccessibilityTraitSelected:0);
     [container bringSubviewToFront:row.selectionOverlay];
-    // An inert mark above the touch overlay cannot suppress or steal taps.
-    [container bringSubviewToFront:row.selectionMark];
 }
 static void MirrorSelectionRefresh(YTMirrorSearchState *state) {
     for (UIView *cell in MirrorGridVisibleCells.allObjects) {
@@ -324,6 +292,7 @@ static void MirrorSelectionDetach(YTMirrorSearchState *state) {
     objc_setAssociatedObject(state,&MirrorSwipeScrollTargetKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [state.swipeDismissTap.view removeGestureRecognizer:state.swipeDismissTap]; state.swipeDismissTap=nil;
     [state.operationBar removeFromSuperview];
+    [state.tuningPanel removeFromSuperview];state.tuningPanel=nil;
 }
 static void MirrorSelectionConfirm(YTMirrorSearchState *state) {
     if (!state.selecting || state.busy || !MirrorSearchSection(state.settings,NULL)) return;
@@ -354,7 +323,7 @@ static void MirrorSelectionConfirm(YTMirrorSearchState *state) {
         if (!valid.count) return;
         // Same local persistence path as single removal; do not touch mirror state.
         MirrorGridDeleting=YES;
-        @try { MirrorForget(valid); MirrorSyncMemoryBadges(); }
+        @try { MirrorForget(valid);  }
         @finally { MirrorGridDeleting=NO; }
         s.forceRefresh=YES;
         [s applyQuery];
@@ -379,7 +348,6 @@ static void MirrorSelectionConfirm(YTMirrorSearchState *state) {
 @interface YTMirrorSelectionActions : NSObject <UIGestureRecognizerDelegate>
 @property(nonatomic,weak) YTMirrorSearchState *state;
 - (void)selectPressed:(id)sender;
-- (void)selectAllPressed:(id)sender;
 - (void)clearPressed:(id)sender;
 - (void)dismissSwipeTapped:(UITapGestureRecognizer *)gesture;
 - (void)dismissSwipeOnScroll:(UIPanGestureRecognizer *)pan;
@@ -451,18 +419,29 @@ static void MirrorSelectionConfirm(YTMirrorSearchState *state) {
     [s.field resignFirstResponder];
     MirrorSelectionRefresh(s);
 }
-- (void)selectAllPressed:(id)sender {
-    YTMirrorSearchState *s=self.state;
-    if (!s.selecting || sender!=s.selectAllButton || s!=MirrorSelectionState(s.settings) ||
-        s.busy || !MirrorSearchSection(s.settings,NULL)) return;
-    NSSet *visible=MirrorSelectionVisibleIDs(s);
-    if ([visible isSubsetOfSet:s.selectedIDs]) [s.selectedIDs removeAllObjects];
-    else [s.selectedIDs unionSet:visible];
-    MirrorSelectionRefresh(s);
-}
+
 - (void)clearPressed:(id)sender { MirrorSelectionConfirm(self.state); }
 @end
-static char MirrorSelectionActionsKey;
+static char MirrorSelectionActionsKey, MirrorSelectionFullHitKey;
+// Scope expanded hit bounds to the two developer-owned native buttons only.
+static void MirrorSelectionInstallFullHit(UIButton *button){
+    Class cls=[button class];if(cls==UIButton.class)return;
+    static NSMutableSet<NSString *> *done;if(!done)done=[NSMutableSet set];
+    NSString *name=NSStringFromClass(cls);
+    objc_setAssociatedObject(button,&MirrorSelectionFullHitKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if([done containsObject:name])return;
+    SEL sel=@selector(pointInside:withEvent:);Method m=class_getInstanceMethod(cls,sel);
+    if(!m || method_getNumberOfArguments(m)!=4)return;
+    char *ret=method_copyReturnType(m),*arg=method_copyArgumentType(m,2),*event=method_copyArgumentType(m,3);
+    BOOL valid=ret && (ret[0]=='B'||ret[0]=='c') && arg && !strcmp(arg,@encode(CGPoint)) && event && event[0]=='@';
+    free(ret);free(arg);free(event);if(!valid)return;
+    IMP original=method_getImplementation(m);
+    IMP hook=imp_implementationWithBlock(^BOOL(UIButton *b,CGPoint point,UIEvent *event){
+        if(objc_getAssociatedObject(b,&MirrorSelectionFullHitKey))return CGRectContainsPoint(b.bounds,point);
+        return ((BOOL(*)(id,SEL,CGPoint,id))original)(b,sel,point,event);
+    });
+    InstallHook(cls,sel,m,hook);[done addObject:name];
+}
 static UIButton *MirrorSelectionButton(YTMirrorSearchState *state,NSString *title,NSString *action,id target) {
     Class cls=NSClassFromString(@"YTQTMButton");
     UIButton *button=nil;
@@ -473,11 +452,14 @@ static UIButton *MirrorSelectionButton(YTMirrorSearchState *state,NSString *titl
     } } @catch (__unused NSException *error) {}
     if (!button) button=[UIButton buttonWithType:UIButtonTypeSystem];
     [button setTitle:title forState:UIControlStateNormal];
-    if (button.titleLabel.font) button.titleLabel.font=[button.titleLabel.font fontWithSize:MirrorButtonFontSize];
+    button.contentHorizontalAlignment=UIControlContentHorizontalAlignmentCenter;
+    button.contentVerticalAlignment=UIControlContentVerticalAlignmentCenter;
+    if (button.titleLabel.font) button.titleLabel.font=[button.titleLabel.font fontWithSize:MirrorLayoutValues[MLFont]];
     UIColor *tint=[action isEqual:@"clearPressed:"]?UIColor.systemRedColor:UIColor.systemBlueColor;
     [button setTitleColor:tint forState:UIControlStateNormal];
     [button setTitleColor:UIColor.tertiaryLabelColor forState:UIControlStateDisabled];
     [button addTarget:target action:NSSelectorFromString(action) forControlEvents:UIControlEventTouchUpInside];
+    MirrorSelectionInstallFullHit(button);
     return button;
 }
 static void MirrorSelectionLayout(YTMirrorSearchState *state,UIView *container,CGRect frame) {
@@ -485,16 +467,13 @@ static void MirrorSelectionLayout(YTMirrorSearchState *state,UIView *container,C
         YTMirrorSelectionActions *actions=[YTMirrorSelectionActions new]; actions.state=state;
         objc_setAssociatedObject(state,&MirrorSelectionActionsKey,actions,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         state.selectionButton=MirrorSelectionButton(state,@"选择",@"selectPressed:",actions);
-        state.selectAllButton=MirrorSelectionButton(state,@"全选",@"selectAllPressed:",actions);
         state.clearButton=MirrorSelectionButton(state,@"清除 0",@"clearPressed:",actions);
 
         MirrorConfigureToggle(state.selectionButton,@"选择",@"退出");
-        MirrorConfigureToggle(state.selectAllButton,@"全选",@"取消");
         UIView *bar=[[YTMirrorFloatingSelectionBar alloc] initWithFrame:frame];
         bar.backgroundColor=UIColor.clearColor;
         bar.clipsToBounds=NO;
         [bar addSubview:state.selectionButton];
-        [bar addSubview:state.selectAllButton];
         [bar addSubview:state.clearButton];
         [container addSubview:bar]; state.operationBar=bar;
         UITapGestureRecognizer *dismissTap=[[UITapGestureRecognizer alloc] initWithTarget:actions action:@selector(dismissSwipeTapped:)];
@@ -509,4 +488,116 @@ static void MirrorSelectionLayout(YTMirrorSearchState *state,UIView *container,C
     if ([container.subviews indexOfObjectIdenticalTo:state.operationBar]<[container.subviews indexOfObjectIdenticalTo:state.list])
         [container bringSubviewToFront:state.operationBar];
     MirrorSelectionUpdateBar(state);
+}
+
+static NSArray<NSString *> *MirrorLayoutNames(void){
+    return @[@"\u5de6\u8fb9\u8ddd",@"\u53f3\u8fb9\u8ddd",@"\u5e95\u90e8\u8ddd\u79bb",@"\u6309\u94ae\u95f4\u8ddd",
+             @"\u9009\u62e9\u5bbd\u5ea6",@"\u9009\u62e9\u9ad8\u5ea6",@"\u9000\u51fa\u5bbd\u5ea6",@"\u9000\u51fa\u9ad8\u5ea6",
+             @"\u6e05\u9664\u5bbd\u5ea6",@"\u6e05\u9664\u9ad8\u5ea6",@"\u5b57\u53f7",@"\u56fe\u6807\u5c3a\u5bf8"];
+}
+static BOOL MirrorLayoutIsWidth(NSUInteger i){return i==MLSelectWidth || i==MLExitWidth || i==MLClearWidth;}
+static CGFloat MirrorLayoutMin(NSUInteger i){
+    if(i==MLSelectHeight || i==MLExitHeight || i==MLClearHeight)return 44;
+    if(i==MLFont)return 12;if(i==MLIcon)return 12;return 0;
+}
+static CGFloat MirrorLayoutMax(NSUInteger i){
+    if(MirrorLayoutIsWidth(i))return 600;
+    if(i==MLSelectHeight || i==MLExitHeight || i==MLClearHeight)return 100;
+    if(i==MLFont)return 26;if(i==MLIcon)return 36;
+    if(i==MLBottom)return 160;return 100;
+}
+static void MirrorLayoutPlacePanel(YTMirrorSearchState *state,UIView *container){
+    UIView *panel=state.tuningPanel;
+    if(!panel || panel.hidden || state.box.hidden)return;
+    CGRect box=state.box.frame;
+    CGFloat w=MIN(420,CGRectGetWidth(box)-20);
+    CGRect frame=CGRectMake(CGRectGetMidX(box)-w/2,CGRectGetMaxY(box)+6,w,108);
+    if(panel.superview!=container)[container addSubview:panel];
+    if(!CGRectEqualToRect(panel.frame,frame))panel.frame=frame;
+    [container bringSubviewToFront:panel];
+}
+static void MirrorLayoutLogSnapshot(void){
+    YTMirrorSearchState *state=MirrorSelectionState(MirrorGridSettings);
+    NSMutableString *line=[NSMutableString stringWithString:@"LAYOUT PARAMS"];
+    for(NSUInteger i=0;i<MLCount;i++)[line appendFormat:@" %@=%.0f",MirrorLayoutNames()[i],MirrorLayoutValues[i]];
+    [line appendFormat:@" selecting=%d button=%@ clear=%@ clearHidden=%d",state.selecting,
+      NSStringFromCGRect(state.selectionButton.window?[state.selectionButton convertRect:state.selectionButton.bounds toView:state.selectionButton.window]:CGRectZero),
+      NSStringFromCGRect(state.clearButton.window?[state.clearButton convertRect:state.clearButton.bounds toView:state.clearButton.window]:CGRectZero),state.clearButton.hidden];
+    if(MirrorMenuLog)[MirrorMenuLog appendFormat:@"%@\n",line]; else MirrorMenuLogEvent(line);
+}
+@interface YTMirrorLayoutTuner : NSObject
+@property(nonatomic,weak) YTMirrorSearchState *state;
+@property(nonatomic,strong) UIButton *parameterButton;
+@property(nonatomic,strong) UILabel *valueLabel;
+@property(nonatomic,strong) UISlider *slider;
+@property(nonatomic) NSUInteger parameter;
+- (void)toggle:(UILongPressGestureRecognizer *)gesture;
+@end
+@implementation YTMirrorLayoutTuner
+- (void)updateControls{
+    NSUInteger i=self.parameter;CGFloat value=MirrorLayoutValues[i];
+    [self.parameterButton setTitle:MirrorLayoutNames()[i] forState:UIControlStateNormal];
+    self.slider.minimumValue=MirrorLayoutMin(i);self.slider.maximumValue=MirrorLayoutMax(i);self.slider.value=value;
+    self.valueLabel.text=MirrorLayoutIsWidth(i)&&value==0?@"Auto":[NSString stringWithFormat:@"%.0f pt",value];
+}
+- (void)apply:(CGFloat)value{
+    NSUInteger i=self.parameter;
+    value=round(MirrorButtonClamp(value,MirrorLayoutMin(i),MirrorLayoutMax(i)));
+    if(MirrorLayoutIsWidth(i) && value>0 && value<44)value=44;
+    MirrorLayoutValues[i]=value;[self updateControls];
+    YTMirrorSearchState *s=self.state;
+    if(s && s==MirrorSelectionState(s.settings) && s.hasFrame && s.list.superview){
+        MirrorSearchPlace(s,s.list.superview,s.baseFrame);
+        MirrorSelectionUpdateBar(s);
+    }
+}
+- (void)sliderChanged:(UISlider *)sender{[self apply:sender.value];}
+- (void)minus:(UIButton *)sender{
+    CGFloat v=MirrorLayoutValues[self.parameter];
+    [self apply:(MirrorLayoutIsWidth(self.parameter)&&v<=44)?0:v-1];
+}
+- (void)plus:(UIButton *)sender{[self apply:MirrorLayoutValues[self.parameter]+1];}
+- (void)reset:(UIButton *)sender{
+    for(NSUInteger i=0;i<MLCount;i++)MirrorLayoutValues[i]=MirrorLayoutDefaults[i];
+    [self apply:MirrorLayoutValues[self.parameter]];
+}
+- (void)done:(UIButton *)sender{MirrorLayoutLogSnapshot();self.state.tuningPanel.hidden=YES;}
+- (UIButton *)button:(NSString *)title action:(SEL)action{
+    UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:title forState:UIControlStateNormal];
+    if(action)[b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];return b;
+}
+- (void)toggle:(UILongPressGestureRecognizer *)gesture{
+    if(gesture.state!=UIGestureRecognizerStateBegan)return;
+    YTMirrorSearchState *s=MirrorSearchStateForBox(gesture.view);if(!s || !s.box.superview)return;
+    self.state=s;
+    if(s.tuningPanel){s.tuningPanel.hidden=!s.tuningPanel.hidden;if(!s.tuningPanel.hidden)MirrorLayoutPlacePanel(s,s.box.superview);else MirrorLayoutLogSnapshot();return;}
+    UIView *panel=[UIView new];panel.backgroundColor=UIColor.secondarySystemBackgroundColor;panel.layer.cornerRadius=12;
+    panel.clipsToBounds=YES;s.tuningPanel=panel;
+    self.parameterButton=[self button:@"" action:NULL];self.parameterButton.showsMenuAsPrimaryAction=YES;
+    NSMutableArray *actions=[NSMutableArray array];__weak YTMirrorLayoutTuner *weak=self;
+    for(NSUInteger i=0;i<MLCount;i++){
+        [actions addObject:[UIAction actionWithTitle:MirrorLayoutNames()[i] image:nil identifier:nil handler:^(__unused UIAction *a){weak.parameter=i;[weak updateControls];}]];
+    }
+    self.parameterButton.menu=[UIMenu menuWithTitle:@"\u5e03\u5c40\u53c2\u6570" children:actions];
+    self.valueLabel=[UILabel new];self.valueLabel.font=[UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightMedium];self.valueLabel.textColor=UIColor.labelColor;self.valueLabel.textAlignment=NSTextAlignmentCenter;
+    UIButton *reset=[self button:@"\u91cd\u7f6e" action:@selector(reset:)],*done=[self button:@"\u5b8c\u6210" action:@selector(done:)];
+    UIStackView *top=[[UIStackView alloc] initWithArrangedSubviews:@[self.parameterButton,self.valueLabel,reset,done]];
+    top.axis=UILayoutConstraintAxisHorizontal;top.distribution=UIStackViewDistributionFillEqually;
+    self.slider=[UISlider new];self.slider.continuous=YES;[self.slider addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
+    UIButton *minus=[self button:@"−" action:@selector(minus:)],*plus=[self button:@"+" action:@selector(plus:)];
+    [minus.widthAnchor constraintEqualToConstant:44].active=YES;[plus.widthAnchor constraintEqualToConstant:44].active=YES;
+    UIStackView *bottom=[[UIStackView alloc] initWithArrangedSubviews:@[minus,self.slider,plus]];bottom.axis=UILayoutConstraintAxisHorizontal;bottom.alignment=UIStackViewAlignmentCenter;bottom.spacing=4;
+    UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[top,bottom]];stack.axis=UILayoutConstraintAxisVertical;stack.distribution=UIStackViewDistributionFillEqually;stack.translatesAutoresizingMaskIntoConstraints=NO;
+    [panel addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[[stack.topAnchor constraintEqualToAnchor:panel.topAnchor constant:5],[stack.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor constant:-5],[stack.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:8],[stack.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-8]]];
+    [self updateControls];MirrorLayoutPlacePanel(s,s.box.superview);
+}
+@end
+static char MirrorLayoutTuningKey;
+static void MirrorLayoutAttachTuning(UIView *box){
+    if(!box || objc_getAssociatedObject(box,&MirrorLayoutTuningKey))return;
+    YTMirrorLayoutTuner *tuner=[YTMirrorLayoutTuner new];
+    UILongPressGestureRecognizer *press=[[UILongPressGestureRecognizer alloc] initWithTarget:tuner action:@selector(toggle:)];
+    press.numberOfTouchesRequired=2;press.minimumPressDuration=.65;
+    [box addGestureRecognizer:press];objc_setAssociatedObject(box,&MirrorLayoutTuningKey,tuner,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }

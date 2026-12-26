@@ -9,7 +9,7 @@ static char NativeCoverStyleKey;
 // Implemented after the verified renderer helpers in NativeMemoryItems.inc.
 static BOOL MirrorNativeGridLayout(UIView *cell);
 static void MirrorNativeGridReset(UIView *cell);
-static BOOL MirrorSelectionSuppressCellFeedback(UIView *cell);
+static BOOL MirrorSelectionCellFeedbackValue(UIView *cell,BOOL value);
 
 #include "NativeMemoryLayout.inc"
 #include "NativeMemoryRuntime.inc"
@@ -179,7 +179,7 @@ static BOOL MirrorInstallNativeCover(void) {
         if (arg[0]=='B' || arg[0]=='c') {
             IMP original = method_getImplementation(method);
             IMP hook = imp_implementationWithBlock(^(UIView *cell, BOOL value) {
-                if (value && MirrorSelectionSuppressCellFeedback(cell)) value=NO;
+                value=MirrorSelectionCellFeedbackValue(cell,value);
                 ((void (*)(id,SEL,BOOL))original)(cell,highlighted,value);
             });
             InstallHook(cls, highlighted, method, hook);

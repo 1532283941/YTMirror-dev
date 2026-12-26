@@ -7,7 +7,7 @@ static CFAbsoluteTime MirrorMenuGearUntil;
 static NSMutableString *MirrorMenuLog;
 static void MirrorMenuLogEvent(NSString *line) {
     if(!NSThread.isMainThread)return;
-    if(!MirrorMenuLog)MirrorMenuLog=[NSMutableString stringWithFormat:@"YTMirror 0.4.82-dev | %@ | iOS %@\n",
+    if(!MirrorMenuLog)MirrorMenuLog=[NSMutableString stringWithFormat:@"YTMirror 0.4.83-dev | %@ | iOS %@\n",
         [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion];
     if(MirrorMenuLog.length<64000)[MirrorMenuLog appendFormat:@"%.3f %@\n",CACurrentMediaTime(),line];
 }
@@ -75,9 +75,8 @@ static UIView *MirrorMenuPlayer(UIView *source,NSUInteger mode,UIViewController 
     if(!root || root.viewIfLoaded.window!=source.window || !active.length)return nil;
     if(MirrorMenuShortPlayerMatches(direct,root,active,source.window))return direct;
     UIView *container=ShortsAncestor(source);
-    UIButton *oldButton=objc_getAssociatedObject(container,&ButtonKey);
-    YTMirrorBinding *oldBinding=objc_getAssociatedObject(oldButton,&BindingKey);
-    if(MirrorMenuShortPlayerMatches(oldBinding.player,root,active,source.window))return oldBinding.player;
+    UIView *local=FindPlayerBelow(container);
+    if(MirrorMenuShortPlayerMatches(local,root,active,source.window))return local;
     // Bound the scan to this visible reel root; reject ambiguous matching players.
     UIView *base=root.viewIfLoaded;if(!base)return nil;
     NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:base];UIView *match=nil;NSUInteger visited=0;
@@ -95,11 +94,6 @@ static UIView *MirrorMenuPlayer(UIView *source,NSUInteger mode,UIViewController 
     }
     return queue.count?nil:match;
 }
-// Read the existing button binding so both the old control and the new menu reflect real state.
-static UIButton *MirrorMenuOldButton(UIView *player){
-    YTMirrorBinding *binding=objc_getAssociatedObject(player,&BindingKey);
-    return binding.button;
-}
 static BOOL MirrorMenuApply(UIView *player,YTMirrorSession *captured,NSString *expectedVideoID,NSUInteger operation,BOOL value){
     if(!player.window || !expectedVideoID.length || !NSThread.isMainThread)return NO;
     UIViewController *controller=ControllerForPlayer(player);
@@ -108,12 +102,11 @@ static BOOL MirrorMenuApply(UIView *player,YTMirrorSession *captured,NSString *e
     if(state!=captured || state.live || ![state.videoID isEqualToString:expectedVideoID])return NO;
     UIViewController *root=PlaybackShortsRoot(player,controller);
     if(root && ![CurrentVideo(controller) isEqualToString:VideoID(Get(root,@"activeReelPlaybackVideoID"))])return NO;
-    UIButton *button=MirrorMenuOldButton(player);
     if(operation==0){
         if(state.enabled==value)return YES;
         NSArray<CALayer *> *renderers=value?VideoRenderers(player):nil;
         if(value && !renderers.count){MirrorMenuLogEvent(@"Mirror rejected: no video renderers");return NO;}
-        state.enabled=value;RefreshPlayer(player,button,renderers);
+        state.enabled=value;RefreshPlayer(player,renderers);
     }else{
         if(IsVideoRemembered(state.videoID)==value)return YES;
         if(value){
@@ -122,9 +115,9 @@ static BOOL MirrorMenuApply(UIView *player,YTMirrorSession *captured,NSString *e
         }else MirrorForget(@[state.videoID]);
         // Same behavior as the existing player's long press, not the library's delete action.
         state.enabled=value;
-        RefreshPlayer(player,button,nil);
+        RefreshPlayer(player,nil);
     }
-    MirrorSyncMemoryBadges();
+
     return YES;
 }
 // Work only with the native button's existing titleLabel and imageView. No visual copies.
@@ -382,6 +375,7 @@ static void MirrorMenuInstall(void){
     }
 }
 // Only development diagnostics: no view probing. Export via existing search-box gesture.
+static void MirrorLayoutLogSnapshot(void);
 @interface YTMirrorMenuLogExporter : NSObject
 - (void)share:(UITapGestureRecognizer *)gesture;
 @end
@@ -391,6 +385,7 @@ static void MirrorMenuInstall(void){
     UIViewController *owner=gesture.view.window.rootViewController;
     while(owner.presentedViewController && !owner.presentedViewController.isBeingDismissed)owner=owner.presentedViewController;
     if(!owner || owner.isBeingDismissed)return;
+    MirrorLayoutLogSnapshot();
     NSURL *url=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"YTMirror-Menu-Dev-%@.txt",NSUUID.UUID.UUIDString]]];
     if(![(MirrorMenuLog?:@"No menu events captured") writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:nil])return;
     UIActivityViewController *share=[[UIActivityViewController alloc]initWithActivityItems:@[url] applicationActivities:nil];

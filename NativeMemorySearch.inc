@@ -28,8 +28,12 @@ static id MirrorSearchSection(UIViewController *settings, id __autoreleasing *co
     return found;
 }
 @class YTMirrorSearchState;
-// Final window-relative button geometry from the accepted device test.
-static const CGFloat MirrorButtonSideInset=16, MirrorButtonBottomInset=48, MirrorButtonGap=16, MirrorButtonHeight=48, MirrorButtonFontSize=17, MirrorButtonTextAllowance=32;
+typedef NS_ENUM(NSUInteger,YTMirrorLayoutParameter){MLLeft,MLRight,MLBottom,MLGap,MLSelectWidth,MLSelectHeight,MLExitWidth,MLExitHeight,MLClearWidth,MLClearHeight,MLFont,MLIcon,MLCount};
+static CGFloat MirrorLayoutValues[MLCount]={16,16,48,16,0,48,0,48,0,48,17,22};
+static const CGFloat MirrorLayoutDefaults[MLCount]={16,16,48,16,0,48,0,48,0,48,17,22};
+static CGFloat MirrorMaxButtonHeight(void){return MAX(MirrorLayoutValues[MLSelectHeight],MAX(MirrorLayoutValues[MLExitHeight],MirrorLayoutValues[MLClearHeight]));}
+static void MirrorLayoutAttachTuning(UIView *box);
+static void MirrorLayoutPlacePanel(YTMirrorSearchState *state,UIView *container);
 static CGFloat MirrorButtonClamp(CGFloat value,CGFloat low,CGFloat high) {
     return MIN(MAX(low,value),MAX(low,high));
 }
@@ -51,7 +55,7 @@ static BOOL MirrorInstallSearchKeyboardHooks(void);
 @property(nonatomic) CGFloat baseListBottomInset;
 @property(nonatomic) CGFloat appliedListBottomInset;
 @property(nonatomic,strong) UIButton *selectionButton;
-@property(nonatomic,strong) UIButton *selectAllButton;
+@property(nonatomic,strong) UIView *tuningPanel;
 @property(nonatomic,strong) UIButton *clearButton;
 @property(nonatomic,strong) NSMutableSet<NSString *> *selectedIDs;
 @property(nonatomic) BOOL selecting;
@@ -319,14 +323,14 @@ static void MirrorSearchPlace(YTMirrorSearchState *state,UIView *container,CGRec
         CGSize preferred=[state.box sizeThatFits:CGSizeMake(width,80)];
         CGFloat height=isfinite(preferred.height) && preferred.height>=32 && preferred.height<=80?preferred.height:44;
         CGRect window=MirrorButtonWindowRect(container);
-        CGFloat low=CGRectGetMinY(frame)+height+MirrorButtonHeight;
+        CGFloat low=CGRectGetMinY(frame)+height+MirrorMaxButtonHeight();
         CGFloat high=MIN(CGRectGetMaxY(frame),CGRectGetMaxY(window)-8);
         if (high<low) {
             state.box.hidden=YES; state.operationBar.hidden=YES;
             MirrorSearchRestoreListInset(state); return;
         }
-        CGFloat bottom=MirrorButtonClamp(CGRectGetMaxY(window)-MirrorButtonBottomInset,low,high);
-        CGFloat barTop=MAX(CGRectGetMinY(frame)+height,bottom-MirrorButtonHeight-4);
+        CGFloat bottom=MirrorButtonClamp(CGRectGetMaxY(window)-MirrorLayoutValues[MLBottom],low,high);
+        CGFloat barTop=MAX(CGRectGetMinY(frame)+height,bottom-MirrorMaxButtonHeight()-4);
         CGFloat barBottom=MIN(CGRectGetMaxY(frame),bottom+4);
         CGRect searchFrame=CGRectMake(CGRectGetMinX(frame),CGRectGetMinY(frame),width,height);
         state.box.hidden=NO;
@@ -347,6 +351,7 @@ static void MirrorSearchPlace(YTMirrorSearchState *state,UIView *container,CGRec
             [container bringSubviewToFront:state.box];
         if ([container.subviews indexOfObjectIdenticalTo:state.operationBar]<[container.subviews indexOfObjectIdenticalTo:state.list])
             [container bringSubviewToFront:state.operationBar];
+        MirrorLayoutPlacePanel(state,container);
     } @finally { state.placing=NO; }
 }
 
@@ -406,6 +411,7 @@ static void MirrorSearchLayout(UIViewController *settings) {
             box.accessibilityIdentifier=@"YTMirror.LocalSearch";
             [container addSubview:box];
             MirrorMenuAttachExport(box);
+            MirrorLayoutAttachTuning(box);
         } @catch (NSException *error) {
             MirrorSelectionDetach(state);
             [state.box removeFromSuperview]; state.box=nil;

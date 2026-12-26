@@ -4,9 +4,6 @@
 #import <objc/message.h>
 
 static char StateKey;
-static char ButtonKey;
-static char HostKey;
-static char ControlsVisibleKey;
 static Class PlayerClass;
 static Class ControlsClass;
 
@@ -86,31 +83,6 @@ static UIView *FindPlayer(UIView *view) {
     return nil;
 }
 
-static void SetButtonIcon(UIButton *button, NSString *symbolName, UIColor *color) {
-    static char IconColorKey, IconSymbolKey;
-    UIColor *currentColor = objc_getAssociatedObject(button, &IconColorKey);
-    NSString *currentSymbol = objc_getAssociatedObject(button, &IconSymbolKey);
-    if ([currentColor isEqual:color] && [currentSymbol isEqualToString:symbolName]) return;
-
-    UIImageSymbolConfiguration *configuration =
-        [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightMedium];
-    UIImage *icon = [UIImage systemImageNamed:symbolName withConfiguration:configuration];
-    [button setPreferredSymbolConfiguration:configuration forImageInState:UIControlStateNormal];
-    [button setImage:[icon imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal]
-            forState:UIControlStateNormal];
-    objc_setAssociatedObject(button, &IconColorKey, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(button, &IconSymbolKey, symbolName, OBJC_ASSOCIATION_COPY_NONATOMIC);
-}
-
-static void SetButtonState(UIButton *button, BOOL enabled, BOOL remembered) {
-    NSString *symbolName = enabled ? @"arrow.left.and.right.square.fill" : @"arrow.left.and.right.square";
-    SetButtonIcon(button, symbolName, remembered ? UIColor.systemYellowColor : UIColor.whiteColor);
-
-    NSString *value = enabled ? @"已开启" : @"已关闭";
-    if (remembered) value = enabled ? @"已开启，已记住镜像偏好" : @"本次已关闭，已记住镜像偏好";
-    if (![button.accessibilityValue isEqualToString:value]) button.accessibilityValue = value;
-}
-
 @interface YTMirrorSession : NSObject
 @property (nonatomic, copy) NSString *videoID;
 @property BOOL enabled;
@@ -123,15 +95,14 @@ static void SetButtonState(UIButton *button, BOOL enabled, BOOL remembered) {
 @property (nonatomic, weak) UIView *player;
 @property (nonatomic, weak) UIViewController *controller;
 @property (nonatomic, weak) UIViewController *shortsRoot;
-@property (nonatomic, weak) UIButton *button;
 @end
 @implementation YTMirrorBinding
 @end
 
-static char SessionKey, BindingKey, LiveVideoKey, PlayerViewKey, ContextKey;
+static char SessionKey, LiveVideoKey, PlayerViewKey, ContextKey;
 static char PreviewHostsKey, PreviewBindingKey, PreviewStateKey, FloatingParentKey;
 static Class FloatingPlayerClass;
-static Class PlayerControllerClass, ShortsContainerClass, ShortsPageCellClass, ShortsPageRootClass;
+static Class PlayerControllerClass, ShortsContainerClass;
 
 static Method TypedGetter(id object, SEL selector, char expected) {
     Method method = object ? class_getInstanceMethod(object_getClass(object), selector) : NULL;
@@ -320,24 +291,10 @@ static void UpdatePlayerPreviews(UIView *player, YTMirrorSession *session) {
     for (UIView *host in hosts) UpdatePreview(host, session);
 }
 
-// Keep only a weak reference to each actual button. Updating a preference
-// never calls ResolveSession, changes enabled, or touches the video layers.
-static NSMapTable<UIButton *, YTMirrorSession *> *MirrorBadgeSessions(void) {
-    static NSMapTable *map;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ map = [NSMapTable weakToStrongObjectsMapTable]; });
-    return map;
-}
-
-static void MirrorSyncMemoryBadges(void) {
-    for (UIButton *button in MirrorBadgeSessions().keyEnumerator.allObjects) {
-        YTMirrorSession *session = [MirrorBadgeSessions() objectForKey:button];
-        if (session) SetButtonState(button, session.enabled && !session.live,
-                                    !session.live && IsVideoRemembered(session.videoID));
-    }
-}
-
-static YTMirrorSession *RefreshPlayer(UIView *player, UIButton *button, NSArray<CALayer *> *knownRenderers) {
+// Playback state no longer depends on a player overlay button.
+static void MirrorMenuLogEvent(NSString *line);
+static char PlaybackLogKey;
+static YTMirrorSession *RefreshPlayer(UIView *player, NSArray<CALayer *> *knownRenderers) {
     if (!player) return nil;
     UIViewController *controller = ControllerForPlayer(player);
     YTMirrorSession *session = ResolveSession(player, controller);
@@ -356,224 +313,23 @@ static YTMirrorSession *RefreshPlayer(UIView *player, UIButton *button, NSArray<
         rendering.transforms = [NSMapTable weakToStrongObjectsMapTable];
         objc_setAssociatedObject(player, &StateKey, rendering, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    NSUInteger appliedCount=0;
     if (rendering) {
         NSArray<CALayer *> *renderers = session.enabled && !session.live
             ? (knownRenderers ?: VideoRenderers(player)) : @[];
-        UpdateRenderers(rendering, renderers);
+        UpdateRenderers(rendering, renderers);appliedCount=renderers.count;
     }
     UpdatePlayerPreviews(player, session);
-    if (button) {
-        BOOL shortsButton = [button.accessibilityIdentifier isEqualToString:@"YTMirror.ShortsButton"];
-        if (shortsButton) {
-            YTMirrorBinding *buttonBinding = objc_getAssociatedObject(button, &BindingKey);
-            if (buttonBinding.player != player || !button.window) return session;
-        }
-        button.hidden = session.live || (!shortsButton && !session);
-        if (shortsButton) button.enabled = session && !session.live;
-        if (session) [MirrorBadgeSessions() setObject:session forKey:button];
-        else [MirrorBadgeSessions() removeObjectForKey:button];
-        SetButtonState(button, session.enabled && !session.live,
-                       !session.live && IsVideoRemembered(session.videoID));
-        YTMirrorBinding *binding = objc_getAssociatedObject(player, &BindingKey);
-        if (!binding) {
-            binding = [YTMirrorBinding new];
-            objc_setAssociatedObject(player, &BindingKey, binding, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        binding.button = button;
+    if(session && player.window && objc_getAssociatedObject(player,&PlaybackLogKey)!=session){
+        objc_setAssociatedObject(player,&PlaybackLogKey,session,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        MirrorMenuLogEvent([NSString stringWithFormat:@"PLAYBACK shorts=%d remembered=%d enabled=%d live=%d renderers=%lu",
+            PlaybackShortsRoot(player,controller)!=nil,IsVideoRemembered(session.videoID),session.enabled,session.live,(unsigned long)appliedCount]);
     }
     return session;
 }
 
 static void RefreshBoundPlayer(UIView *player) {
-    if (player) {
-        YTMirrorBinding *binding = objc_getAssociatedObject(player, &BindingKey);
-        if (binding || objc_getAssociatedObject(player, &StateKey)) RefreshPlayer(player, binding.button, nil);
-    }
-}
-
-
-static UIView *PlayerForButton(UIButton *button) {
-    if (!button.window || button.hidden || !button.enabled) return nil;
-    YTMirrorBinding *binding = objc_getAssociatedObject(button, &BindingKey);
-    UIView *player = binding.player ?: FindPlayer(button);
-    if ([button.accessibilityIdentifier isEqualToString:@"YTMirror.ShortsButton"]) {
-        UIView *host = button.superview;
-        while (host.superview && ![host isKindOfClass:ShortsContainerClass]) host = host.superview;
-        if (![player isDescendantOfView:host]) return nil;
-    }
-    return player;
-}
-
-@interface YTMirrorButtonTarget : NSObject
-- (void)toggleMirror:(UIButton *)button;
-- (void)keepControlsVisible:(UIButton *)button;
-- (void)handleRememberPress:(UILongPressGestureRecognizer *)recognizer;
-- (BOOL)toggleRememberedMirror:(UIButton *)button;
-@end
-
-@implementation YTMirrorButtonTarget
-- (void)keepControlsVisible:(UIButton *)button {
-    Class controller = NSClassFromString(@"YTMainAppVideoPlayerOverlayViewController");
-    SEL reset = NSSelectorFromString(@"resetAutoHideTimer");
-    for (UIResponder *responder = button.nextResponder; responder; responder = responder.nextResponder) {
-        if ([responder isKindOfClass:controller] && [responder respondsToSelector:reset]) {
-            ((void (*)(id, SEL))objc_msgSend)(responder, reset);
-            return;
-        }
-    }
-}
-
-- (void)toggleMirror:(UIButton *)button {
-    UIView *player = PlayerForButton(button);
-    YTMirrorSession *state = RefreshPlayer(player, button, nil);
-    if (!state || state.live) return;
-    NSArray<CALayer *> *renderers = state.enabled ? nil : VideoRenderers(player);
-    if (!state.enabled && renderers.count == 0) {
-        SetButtonIcon(button, @"arrow.left.and.right", UIColor.systemRedColor);
-        button.accessibilityValue = @"未找到视频渲染视图";
-        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, @"当前视频画面暂不可镜像");
-        return;
-    }
-    state.enabled = !state.enabled;
-    RefreshPlayer(player, button, renderers);
-}
-
-- (void)handleRememberPress:(UILongPressGestureRecognizer *)recognizer {
-    if (recognizer.state != UIGestureRecognizerStateBegan) return;
-    [self toggleRememberedMirror:(UIButton *)recognizer.view];
-}
-
-- (BOOL)toggleRememberedMirror:(UIButton *)button {
-    UIView *player = PlayerForButton(button);
-    YTMirrorSession *state = RefreshPlayer(player, button, nil);
-    if (!state.videoID || state.live) return NO;
-
-    BOOL remember = !IsVideoRemembered(state.videoID);
-    if (remember) {
-        NSDictionary *fields = MirrorInfoAtSave(ControllerForPlayer(player), player, state.videoID);
-        MirrorRemember(state.videoID, fields);
-    } else {
-        MirrorForget(@[state.videoID]);
-    }
-
-    // Preserve the established player long-press semantics.
-    state.enabled = remember;
-    RefreshPlayer(player, button, nil);
-    MirrorSyncMemoryBadges();
-    return YES;
-}
-@end
-
-static UIButton *CreateMirrorButton(BOOL shorts) {
-    static YTMirrorButtonTarget *target;
-    if (!target) target = [YTMirrorButtonTarget new];
-
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    button.accessibilityIdentifier = shorts ? @"YTMirror.ShortsButton" : @"YTMirror.PlayerButton";
-    button.accessibilityLabel = @"左右镜像";
-    [button addTarget:target action:@selector(toggleMirror:) forControlEvents:UIControlEventTouchUpInside];
-    if (!shorts) {
-        [button addTarget:target action:@selector(keepControlsVisible:) forControlEvents:UIControlEventTouchDown];
-    }
-
-    UILongPressGestureRecognizer *press = [[UILongPressGestureRecognizer alloc]
-        initWithTarget:target action:@selector(handleRememberPress:)];
-    press.cancelsTouchesInView = YES;
-    [button addGestureRecognizer:press];
-
-    __weak UIButton *weakButton = button;
-    UIAccessibilityCustomAction *remember = [[UIAccessibilityCustomAction alloc]
-        initWithName:@"切换镜像偏好记忆" actionHandler:^BOOL(__unused UIAccessibilityCustomAction *action) {
-            return [target toggleRememberedMirror:weakButton];
-        }];
-    button.accessibilityCustomActions = @[remember];
-    return button;
-}
-
-static BOOL ControlsAreVisible(UIView *controls) {
-    for (UIView *view = controls; view; view = view.superview) {
-        NSNumber *state = objc_getAssociatedObject(view, &ControlsVisibleKey);
-        if (state) return state.boolValue;
-    }
-    return YES;
-}
-
-static void SetHostVisible(UIView *host, BOOL visible) {
-    if (!host) return;
-    CGFloat opacity = visible ? 1 : 0;
-    if (host.userInteractionEnabled != visible) host.userInteractionEnabled = visible;
-    if (host.accessibilityElementsHidden == visible) host.accessibilityElementsHidden = !visible;
-    if (host.alpha == opacity) return;
-
-    NSTimeInterval duration = UIView.inheritedAnimationDuration;
-    if (duration <= 0 || duration > 1) duration = 0.20;
-    [UIView animateWithDuration:duration
-                          delay:0
-                        options:UIViewAnimationOptionBeginFromCurrentState |
-                                UIViewAnimationOptionCurveEaseInOut |
-                                UIViewAnimationOptionAllowUserInteraction
-                     animations:^{ host.alpha = opacity; } completion:nil];
-}
-
-static void UpdateButton(UIView *controls) {
-    UIView *player = FindPlayer(controls);
-    UIView *host = objc_getAssociatedObject(controls, &HostKey);
-    BOOL fits = controls.window && player && CGRectGetHeight(controls.bounds) >= 126;
-    if (!fits) {
-        host.hidden = YES;
-        return;
-    }
-
-    BOOL visible = ControlsAreVisible(controls);
-    CGRect safe = UIEdgeInsetsInsetRect(controls.bounds, controls.safeAreaInsets);
-    const CGFloat rowHeight = 40;
-    const CGFloat touchSize = 44;
-    CGRect slot = CGRectMake(CGRectGetMinX(safe) + 8, CGRectGetMinY(safe) + 50,
-                             rowHeight, rowHeight);
-    // Match the second row's center while keeping a 44 pt touch target.
-    CGFloat expansion = (touchSize - rowHeight) / 2;
-    CGRect frame = CGRectInset(slot, -expansion, -expansion);
-    UIButton *button = objc_getAssociatedObject(controls, &ButtonKey);
-    if (!host) {
-        host = [[UIView alloc] initWithFrame:frame];
-        host.hidden = YES;
-        host.alpha = visible ? 1 : 0;
-        host.userInteractionEnabled = visible;
-        host.accessibilityElementsHidden = !visible;
-
-        button = CreateMirrorButton(NO);
-        button.frame = host.bounds;
-        [host addSubview:button];
-        objc_setAssociatedObject(controls, &HostKey, host, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        objc_setAssociatedObject(controls, &ButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-
-    // Preserve the last laid-out position while the controls fade out.
-    [UIView performWithoutAnimation:^{
-        if (visible || host.hidden) {
-            if (!CGRectEqualToRect(host.frame, frame)) host.frame = frame;
-        }
-        if (host.superview != controls) [controls addSubview:host];
-        host.hidden = NO;
-    }];
-
-    RefreshPlayer(player, button, nil);
-    SetHostVisible(host, visible);
-}
-
-static void UpdateControlsVisibility(UIView *view, BOOL visible) {
-    if ([view isKindOfClass:ControlsClass]) {
-        NSNumber *previous = objc_getAssociatedObject(view, &ControlsVisibleKey);
-        BOOL changed = ![previous isEqual:@(visible)];
-        if (changed) {
-            objc_setAssociatedObject(view, &ControlsVisibleKey, @(visible), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        UIView *host = objc_getAssociatedObject(view, &HostKey);
-        if (visible && (changed || host.superview != view || host.hidden)) [view setNeedsLayout];
-        SetHostVisible(host, visible);
-        return;
-    }
-    for (UIView *child in view.subviews) UpdateControlsVisibility(child, visible);
+    if (player && player.window) RefreshPlayer(player, nil);
 }
 
 static void InstallHook(Class cls, SEL selector, Method method, IMP hook) {
@@ -593,22 +349,6 @@ static void InstallViewCallback(Class cls, SEL selector, void (^callback)(UIView
     InstallHook(cls, selector, method, hook);
 }
 
-static void InstallVisibility(Class cls, SEL selector) {
-    if (!cls) return;
-    Method method = class_getInstanceMethod(cls, selector);
-    if (!method || method_getNumberOfArguments(method) != 3) return;
-    IMP original = method_getImplementation(method);
-    IMP hook = imp_implementationWithBlock(^(UIView *view, BOOL visible) {
-        ((void (*)(id, SEL, BOOL))original)(view, selector, visible);
-        BOOL shown = selector == @selector(setHidden:) ? !view.hidden : visible;
-        if (![view isKindOfClass:ControlsClass]) {
-            objc_setAssociatedObject(view, &ControlsVisibleKey, @(shown), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        UpdateControlsVisibility(view, shown);
-    });
-    InstallHook(cls, selector, method, hook);
-}
-
 static UIViewController *PlayerChild(UIViewController *controller) {
     if ([controller isKindOfClass:PlayerControllerClass]) return controller;
     for (UIViewController *child in controller.childViewControllers) {
@@ -616,15 +356,6 @@ static UIViewController *PlayerChild(UIViewController *controller) {
         if (result) return result;
     }
     return nil;
-}
-
-static BOOL VisibleShortsHost(UIView *view) {
-    return view.window && !view.hidden && view.alpha > 0.05 &&
-           CGRectGetWidth(view.bounds) > 200 && CGRectGetHeight(view.bounds) > 300;
-}
-
-static BOOL IsReelOverlay(UIView *view) {
-    return [NSStringFromClass(view.class) containsString:@"ReelWatchPlaybackOverlayView"];
 }
 
 static UIView *ShortsAncestor(UIView *view) {
@@ -669,117 +400,29 @@ static void RefreshPreviewHost(UIView *host) {
     UpdatePreview(host, [session.videoID isEqualToString:identifier] ? session : nil);
 }
 
-static UIView *ShortsHostBelow(UIView *view, BOOL overlay) {
-    if (!view || view.hidden || view.alpha <= 0.05) return nil;
-    if (VisibleShortsHost(view) && (overlay ? IsReelOverlay(view) :
-                                   [view isKindOfClass:ShortsContainerClass])) {
-        CGRect frame = [view convertRect:view.bounds toView:view.window];
-        CGRect visible = CGRectIntersection(frame, view.window.bounds);
-        if (!CGRectIsEmpty(visible) && CGRectGetHeight(visible) >= CGRectGetHeight(frame) * 0.6)
-            return view;
-    }
-    for (UIView *child in view.subviews.reverseObjectEnumerator) {
-        UIView *match = ShortsHostBelow(child, overlay);
-        if (match) return match;
-    }
-    return nil;
-}
-
-static UIView *ShortsAction(UIView *view, UIView *root, NSString *identifier) {
-    if (view.hidden || view.alpha <= 0.05) return nil;
-    if ([view.accessibilityIdentifier isEqualToString:identifier]) {
-        CGRect frame = [view convertRect:view.bounds toView:root];
-        if (CGRectGetWidth(frame) > 20 && CGRectGetHeight(frame) > 20 &&
-            CGRectGetMidX(frame) > CGRectGetWidth(root.bounds) * 0.55 &&
-            CGRectGetMinY(frame) >= 0 && CGRectGetMaxY(frame) <= CGRectGetHeight(root.bounds)) return view;
-    }
-    for (UIView *child in view.subviews) {
-        UIView *action = ShortsAction(child, root, identifier);
-        if (action) return action;
-    }
-    return nil;
-}
-
-static UIView *ShortsButtonHost(UIView *root) {
-    if (!VisibleShortsHost(root)) return nil;
-    for (NSString *identifier in @[@"id.reel_like_button", @"id.reel_comment_button",
-                                   @"id.reel_share_button", @"id.reel_remix_button", @"id.reel_pivot_button"]) {
-        UIView *action = ShortsAction(root, root, identifier);
-        if (!action) continue;
-        for (UIView *host = action.superview; host; host = host.superview) {
-            if (IsReelOverlay(host) && VisibleShortsHost(host)) return host;
-            if (host == root) break;
-        }
-        UIView *container = ShortsAncestor(action);
-        if (VisibleShortsHost(container)) return container;
-    }
-    return ShortsHostBelow(root, YES) ?: ShortsAncestor(root) ?: ShortsHostBelow(root, NO);
-}
-
-static CGFloat ShortsButtonTopInset(UIView *host) {
-    CGFloat inset = host.safeAreaInsets.top;
-    UIView *cell = nil;
-    for (UIView *ancestor = host; ancestor; ancestor = ancestor.superview) {
-        if ([ancestor isKindOfClass:ShortsPageCellClass]) cell = ancestor;
-        if (cell && [ancestor isKindOfClass:ShortsPageRootClass]) {
-            // A page entering from below can report zero top inset until it reaches the viewport.
-            // Use the stationary root's inset in the page's local coordinates while it scrolls.
-            CGFloat topInCell = CGRectGetMinY([host convertRect:host.bounds toView:cell]) -
-                                CGRectGetMinY(cell.bounds);
-            return MAX(inset, ancestor.safeAreaInsets.top - topInCell);
-        }
-    }
-    return inset;
-}
-
-static void UpdateShortsButton(UIView *rootView, UIViewController *item) {
-    UIView *host = ShortsButtonHost(rootView);
-    if (!VisibleShortsHost(host)) return;
-
-    UIView *container = ShortsAncestor(host) ?: host;
-    UIButton *button = objc_getAssociatedObject(container, &ButtonKey);
-    if (!button) {
-        button = CreateMirrorButton(YES);
-        button.enabled = NO;
-        SetButtonState(button, NO, NO);
-        objc_setAssociatedObject(container, &ButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        objc_setAssociatedObject(button, &BindingKey, [YTMirrorBinding new], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-
-    CGRect frame = CGRectMake(round(host.safeAreaInsets.left + 8),
-                              round(ShortsButtonTopInset(host) + 61), 44, 44);
-    BOOL needsMount = button.superview != host;
-    if (needsMount || !CGRectEqualToRect(button.frame, frame)) {
-        [UIView performWithoutAnimation:^{
-            if (needsMount) {
-                [button removeFromSuperview];
-                button.translatesAutoresizingMaskIntoConstraints = YES;
-                button.autoresizingMask = UIViewAutoresizingFlexibleRightMargin |
-                                          UIViewAutoresizingFlexibleBottomMargin;
+static void RefreshShortsPlayback(UIView *source, UIViewController *item) {
+    if (!source.window) return;
+    UIView *base=ShortsAncestor(source) ?: source;
+    UIViewController *root=ShortsRoot(item) ?: ShortsRootForView(base);
+    NSString *active=VideoID(Get(root,@"activeReelPlaybackVideoID"));
+    NSMutableArray<UIView *> *queue=[NSMutableArray arrayWithObject:base];
+    NSUInteger visited=0;
+    while(queue.count && visited++<900) {
+        UIView *view=queue.lastObject; [queue removeLastObject];
+        if(view.window!=source.window || view.hidden || view.alpha<.01) continue;
+        if([view isKindOfClass:PlayerClass]) {
+            UIViewController *controller=ControllerForPlayer(view) ?: PlayerChild(item);
+            UIViewController *owner=root ?: ShortsRoot(controller) ?: ShortsRootForView(view);
+            NSString *identifier=VideoID(Get(owner,@"activeReelPlaybackVideoID")) ?: active;
+            if(controller && owner && (!identifier || [CurrentVideo(controller) isEqualToString:identifier])) {
+                BindPlayback(view,controller,owner);
+                RefreshPlayer(view,nil);
             }
-            button.frame = frame;
-            if (needsMount) [host addSubview:button];
-        }];
+            continue;
+        }
+        for(UIView *child in view.subviews) if(queue.count<900)[queue addObject:child];
     }
-    if (host.subviews.lastObject != button) [host bringSubviewToFront:button];
-
-    YTMirrorBinding *binding = objc_getAssociatedObject(button, &BindingKey);
-    UIView *player = FindPlayerBelow(container);
-    UIViewController *controller = ControllerForPlayer(player) ?: PlayerChild(item);
-    UIViewController *root = ShortsRoot(item) ?: ShortsRoot(controller) ?: ShortsRootForView(container);
-    if (!player || !controller || !root) {
-        binding.player = nil;
-        [MirrorBadgeSessions() removeObjectForKey:button];
-        button.hidden = NO;
-        button.enabled = NO;
-        SetButtonState(button, NO, NO);
-        return;
-    }
-    binding.player = player;
-    BindPlayback(player, controller, root);
-    RefreshPlayer(player, button, nil);
 }
-
 static BOOL IsObjectArgument(Method method, unsigned index) {
     char type[16];
     method_getArgumentType(method, index, type, sizeof(type));
@@ -940,12 +583,8 @@ static void YTMirrorStart(void) {
         FloatingPlayerClass = NSClassFromString(@"YTWatchFloatingMiniplayerViewController");
         PlayerControllerClass = NSClassFromString(@"YTPlayerViewController");
         ShortsContainerClass = NSClassFromString(@"YTReelContainerView");
-        ShortsPageCellClass = NSClassFromString(@"YTScrollablePageCell");
-        ShortsPageRootClass = NSClassFromString(@"YTReelWatchRootView");
         if (!PlayerClass || !ControlsClass || !PlayerControllerClass) return;
         MirrorMenuInstall();
-        InstallViewCallback(ControlsClass, @selector(layoutSubviews), ^(UIView *controls) { UpdateButton(controls); });
-        InstallViewCallback(ControlsClass, @selector(didMoveToWindow), ^(UIView *controls) { UpdateButton(controls); });
         InstallViewCallback(PlayerClass, @selector(layoutSubviews), ^(UIView *player) {
             RefreshBoundPlayer(player);
         });
@@ -957,19 +596,19 @@ static void YTMirrorStart(void) {
         InstallAppearance(PlayerControllerClass, ^(UIViewController *controller) {
             UIView *player = ControllerPlayer(controller);
             BindPlayback(player, controller, ShortsRoot(controller));
-            RefreshPlayer(player, nil, nil);
+            RefreshPlayer(player, nil);
         });
         InstallAppearance(FloatingPlayerClass, ^(UIViewController *mini) {
             UIViewController *controller = PlayerChild(mini);
             UIView *player = ControllerPlayer(controller) ?: FindPlayerBelow(mini.viewIfLoaded);
             BindPlayback(player, controller, nil);
-            RefreshPlayer(player, nil, nil);
+            RefreshPlayer(player, nil);
         });
         InstallViewCallback(PlayerClass, @selector(didMoveToWindow), ^(UIView *player) {
             if (player.window) RefreshBoundPlayer(player);
         });
         InstallAppearance(NSClassFromString(@"YTReelContainerViewController"), ^(UIViewController *item) {
-            UpdateShortsButton(item.viewIfLoaded, item);
+            RefreshShortsPlayback(item.viewIfLoaded, item);
         });
         for (NSString *name in @[@"YTReelContainerViewController", @"YTReelPlaybackViewController",
                                   @"YTReelPlayerViewController", @"YTShortsPlayerViewController",
@@ -978,13 +617,13 @@ static void YTMirrorStart(void) {
             if (!cls) continue;
             InstallViewCallback(cls, @selector(viewDidLayoutSubviews), ^(UIView *receiver) {
                 UIViewController *controller = (UIViewController *)receiver;
-                UpdateShortsButton(controller.viewIfLoaded, controller);
+                RefreshShortsPlayback(controller.viewIfLoaded, controller);
             });
         }
         Class reelOverlay = NSClassFromString(@"YTReelWatchPlaybackOverlayView");
         if (reelOverlay) {
             InstallViewCallback(reelOverlay, @selector(layoutSubviews), ^(UIView *view) {
-                UpdateShortsButton(view, nil);
+                RefreshShortsPlayback(view, nil);
             });
         }
         Class shortsRoot = NSClassFromString(@"YTReelWatchRootViewController") ?:
@@ -993,10 +632,10 @@ static void YTMirrorStart(void) {
         InstallShortsExit(shortsRoot);
         if (ShortsContainerClass) {
             InstallViewCallback(ShortsContainerClass, @selector(layoutSubviews), ^(UIView *container) {
-                UpdateShortsButton(container, nil);
+                RefreshShortsPlayback(container, nil);
             });
             InstallViewCallback(ShortsContainerClass, @selector(didMoveToWindow), ^(UIView *container) {
-                UpdateShortsButton(container, nil);
+                RefreshShortsPlayback(container, nil);
             });
         }
         for (NSString *name in @[@"YTBigBoardOverlayView", @"YTStoryboardFrameView"]) {
@@ -1006,13 +645,6 @@ static void YTMirrorStart(void) {
             InstallViewCallback(cls, @selector(layoutSubviews), refresh);
             InstallViewCallback(cls, @selector(didMoveToWindow), refresh);
             InstallViewCallback(cls, @selector(didMoveToSuperview), refresh);
-        }
-        InstallVisibility(ControlsClass, @selector(setHidden:));
-        Class overlay = NSClassFromString(@"YTMainAppVideoPlayerOverlayView");
-        for (Class cls in @[ControlsClass, overlay ?: ControlsClass]) {
-            InstallVisibility(cls, NSSelectorFromString(@"setOverlayVisible:"));
-            InstallVisibility(cls, NSSelectorFromString(@"setControlsOverlayVisible:"));
-            if (!overlay) break;
         }
     });
 }
