@@ -20,6 +20,8 @@ static void MirrorSelectionRestoreRowFeedback(YTMirrorNativeRow *row);
 @interface YTMirrorNativeRow : NSObject
 @property(nonatomic,strong) UIButton *selectionOverlay;
 @property(nonatomic,weak) id selectionFeedbackController;
+@property(nonatomic,weak) CALayer *selectionFeedbackFill;
+@property(nonatomic) float selectionFeedbackNativeOpacity;
 @property(nonatomic) NSUInteger selectionFeedbackGeneration;
 @property(nonatomic) BOOL selectionFeedbackAttempted;
 @property(nonatomic) BOOL selectionFeedbackOwned;

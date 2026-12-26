@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.86-dev
+
+- Repair the native feedback view alpha only after a selection trigger when it is still transparent. Tune the existing native fill layer opacity on selected plugin cards (default 20%, range 10-60%); restore its original value on deselection, cancellation and reuse. Keep player menu, ordinary card touches and layout defaults unchanged.
+
 ## 0.4.85-dev
 
 - Test the existing grid feedback controller's native trigger and hide methods for selection only. Drop the previous visibility forcing and cell fallback; bounded one-shot lifecycle samples. Keep layout tuner with recorded defaults and validated player menu unchanged.

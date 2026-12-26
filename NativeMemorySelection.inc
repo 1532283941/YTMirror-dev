@@ -193,7 +193,7 @@ static void MirrorSelectionUpdateBar(YTMirrorSearchState *state){
     state.selectionButton.accessibilityLabel=state.selecting?@"\u53d6\u6d88":@"\u9009\u62e9";
     MirrorSelectionPositionButtons(state);
 }
-// Only the plugin-owned video grid controller is driven; no layout/color mutation,
+// Only the plugin-owned video grid controller is driven; no custom colors or layout,
 // synthetic gesture, outer-cell highlight fallback or periodic reactivation.
 static id MirrorSelectionFeedbackController(YTMirrorNativeRow *row){
     if(!row.grid || ![objc_getAssociatedObject(row.grid,&MirrorGridOwnedKey) boolValue])return nil;
@@ -203,6 +203,46 @@ static id MirrorSelectionFeedbackController(YTMirrorNativeRow *row){
        !MirrorMethodSignature(controller,NSSelectorFromString(@"triggerTouchBegan"),2,'v') ||
        !MirrorMethodSignature(controller,NSSelectorFromString(@"hideTouchFeedbackView"),2,'v'))return nil;
     return controller;
+}
+// Only use the specific, attached native view returned by the grid's controller.
+static UIView *MirrorSelectionAttachedFeedback(YTMirrorNativeRow *row,id controller){
+    if(!controller || controller!=MirrorSelectionFeedbackController(row))return nil;
+    id raw=Get(controller,@"touchFeedbackView");
+    Class cls=NSClassFromString(@"YTTouchFeedbackView");
+    if(!cls || ![raw isKindOfClass:cls] || ![raw isKindOfClass:UIView.class])return nil;
+    UIView *view=raw;
+    return view.superview && [view isDescendantOfView:row.cell] && !CGRectIsEmpty(view.bounds)?view:nil;
+}
+static void MirrorSelectionSetFillOpacity(CALayer *fill,float opacity){
+    if(!fill || fabs(fill.opacity-opacity)<.001)return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    fill.opacity=opacity;
+    [CATransaction commit];
+}
+static void MirrorSelectionApplyStrength(YTMirrorNativeRow *row,BOOL capture){
+    if(!row.selectionFeedbackOwned || !MirrorGridIsCurrent(row))return;
+    YTMirrorSearchState *state=MirrorSelectionState(row.settings);
+    if(!state.selecting || ![state.selectedIDs containsObject:row.videoID])return;
+    UIView *view=MirrorSelectionAttachedFeedback(row,row.selectionFeedbackController);
+    if(!view || view.hidden)return;
+    id rawFill=Get(view,@"fillLayer");
+    CALayer *fill=[rawFill isKindOfClass:CALayer.class]?rawFill:nil;
+    if(!fill)return;
+    if(capture && !row.selectionFeedbackFill){
+        row.selectionFeedbackFill=fill;
+        row.selectionFeedbackNativeOpacity=fill.opacity;
+    }
+    // Do not alter a swapped or unrelated layer, even in the tuner.
+    if(fill!=row.selectionFeedbackFill)return;
+    MirrorSelectionSetFillOpacity(fill,(float)(MirrorLayoutValues[MLFeedback]/100.0));
+}
+static void MirrorSelectionTuneStrength(YTMirrorSearchState *state){
+    if(!state.selecting)return;
+    for(UIView *cell in MirrorGridVisibleCells.allObjects){
+        YTMirrorNativeRow *row=objc_getAssociatedObject(cell,&MirrorGridCellKey);
+        if(row.settings==state.settings)MirrorSelectionApplyStrength(row,NO);
+    }
 }
 static void MirrorSelectionFeedbackSnapshot(YTMirrorNativeRow *row,id controller,NSString *stage){
     static NSUInteger samples;
@@ -227,14 +267,27 @@ static void MirrorSelectionRestoreRowFeedback(YTMirrorNativeRow *row){
     if(!row.selectionFeedbackAttempted)return;
     id controller=row.selectionFeedbackController;
     BOOL owned=row.selectionFeedbackOwned;
+    CALayer *fill=row.selectionFeedbackFill;
+    float nativeOpacity=row.selectionFeedbackNativeOpacity;
+    row.selectionFeedbackFill=nil;
     // Clear ownership before native calls, including any synchronous relayout.
     row.selectionFeedbackGeneration++;
     row.selectionFeedbackOwned=NO;row.selectionFeedbackAttempted=NO;row.selectionFeedbackController=nil;
-    if(!owned || !controller || controller!=MirrorSelectionFeedbackController(row))return;
+    if(!owned || !controller || controller!=MirrorSelectionFeedbackController(row)){
+        MirrorSelectionSetFillOpacity(fill,nativeOpacity);
+        return;
+    }
     @try{
         ((void(*)(id,SEL))objc_msgSend)(controller,NSSelectorFromString(@"hideTouchFeedbackView"));
-        MirrorSelectionFeedbackSnapshot(row,controller,@"after native hide");
-    } @catch(__unused NSException *error){MirrorMenuLogEvent(@"SELECTION native hide exception");}
+
+    } @catch(__unused NSException *error){
+        MirrorMenuLogEvent(@"SELECTION native hide exception");
+    } @finally{
+        // Restore the exact native fill value on every exit path, before
+        // the host gesture can be re-enabled or the grid detached.
+        MirrorSelectionSetFillOpacity(fill,nativeOpacity);
+    }
+    MirrorSelectionFeedbackSnapshot(row,controller,@"after native hide and opacity restore");
 }
 static void MirrorSelectionShowRowFeedback(YTMirrorNativeRow *row){
     if(row.selectionFeedbackAttempted || !row.grid.window || !MirrorGridIsCurrent(row))return;
@@ -249,6 +302,20 @@ static void MirrorSelectionShowRowFeedback(YTMirrorNativeRow *row){
         ((void(*)(id,SEL))objc_msgSend)(controller,NSSelectorFromString(@"triggerTouchBegan"));
     } @catch(__unused NSException *error){MirrorMenuLogEvent(@"SELECTION native trigger exception");}
     MirrorSelectionFeedbackSnapshot(row,controller,@"after native trigger");
+    if(row.selectionFeedbackGeneration==generation && row.selectionFeedbackOwned &&
+       MirrorGridIsCurrent(row)){
+        YTMirrorSearchState *state=MirrorSelectionState(row.settings);
+        if(state.selecting && [state.selectedIDs containsObject:row.videoID]){
+            UIView *view=MirrorSelectionAttachedFeedback(row,controller);
+            if(view && !view.hidden && view.alpha<.01){
+                // The native hide zeroes alpha; native trigger only unhides.
+                view.alpha=1.0;
+                MirrorMenuLogEvent(@"SELECTION repaired transparent native feedback");
+            }
+            MirrorSelectionApplyStrength(row,YES);
+            MirrorSelectionFeedbackSnapshot(row,controller,@"after selection appearance");
+        }
+    }
     // Read-only one-shot samples: never keep the view alive or force it visible.
     __weak YTMirrorNativeRow *weakRow=row;
     for(NSNumber *delay in @[@0.35,@1.2]){
@@ -527,15 +594,15 @@ static void MirrorSelectionLayout(YTMirrorSearchState *state,UIView *container,C
 
 static NSArray<NSString *> *MirrorLayoutNames(void){
     return @[@"\u5de6\u53f3\u8fb9\u8ddd",@"\u5e95\u90e8\u8ddd\u79bb",@"\u5782\u76f4\u95f4\u8ddd",
-             @"\u6309\u94ae\u5bbd\u5ea6",@"\u6309\u94ae\u9ad8\u5ea6",@"\u5b57\u53f7",@"\u56fe\u6807\u5c3a\u5bf8"];
+             @"\u6309\u94ae\u5bbd\u5ea6",@"\u6309\u94ae\u9ad8\u5ea6",@"\u5b57\u53f7",@"\u56fe\u6807\u5c3a\u5bf8",@"\u9ad8\u4eae\u5f3a\u5ea6"];
 }
 static BOOL MirrorLayoutIsWidth(NSUInteger i){return i==MLWidth;}
 static CGFloat MirrorLayoutMin(NSUInteger i){
-    if(i==MLHeight)return 44;
+    if(i==MLFeedback)return 10; if(i==MLHeight)return 44;
     if(i==MLFont || i==MLIcon)return 12;return 0;
 }
 static CGFloat MirrorLayoutMax(NSUInteger i){
-    if(i==MLWidth)return 600;
+    if(i==MLFeedback)return 60; if(i==MLWidth)return 600;
     if(i==MLHeight)return 100;
     if(i==MLFont)return 26;if(i==MLIcon)return 36;
     if(i==MLBottom)return 160;return 100;
@@ -553,7 +620,9 @@ static void MirrorLayoutPlacePanel(YTMirrorSearchState *state,UIView *container)
 static void MirrorLayoutLogSnapshot(void){
     YTMirrorSearchState *state=MirrorSelectionState(MirrorGridSettings);
     NSMutableString *line=[NSMutableString stringWithString:@"LAYOUT PARAMS"];
-    for(NSUInteger i=0;i<MLCount;i++)[line appendFormat:@" %@=%.0f",MirrorLayoutNames()[i],MirrorLayoutValues[i]];
+    for(NSUInteger i=0;i<MLCount;i++){
+        [line appendFormat:@" %@=%.0f%@",MirrorLayoutNames()[i],MirrorLayoutValues[i],i==MLFeedback?@"%":@""];
+    }
     [line appendFormat:@" selecting=%d button=%@ clear=%@ clearHidden=%d",state.selecting,
       NSStringFromCGRect(state.selectionButton.window?[state.selectionButton convertRect:state.selectionButton.bounds toView:state.selectionButton.window]:CGRectZero),
       NSStringFromCGRect(state.clearButton.window?[state.clearButton convertRect:state.clearButton.bounds toView:state.clearButton.window]:CGRectZero),state.clearButton.hidden];
@@ -572,7 +641,8 @@ static void MirrorLayoutLogSnapshot(void){
     NSUInteger i=self.parameter;CGFloat value=MirrorLayoutValues[i];
     [self.parameterButton setTitle:MirrorLayoutNames()[i] forState:UIControlStateNormal];
     self.slider.minimumValue=MirrorLayoutMin(i);self.slider.maximumValue=MirrorLayoutMax(i);self.slider.value=value;
-    self.valueLabel.text=MirrorLayoutIsWidth(i)&&value==0?@"Auto":[NSString stringWithFormat:@"%.0f pt",value];
+    self.valueLabel.text=i==MLFeedback?[NSString stringWithFormat:@"%.0f%%",value]:
+        (MirrorLayoutIsWidth(i)&&value==0?@"Auto":[NSString stringWithFormat:@"%.0f pt",value]);
 }
 - (void)apply:(CGFloat)value{
     NSUInteger i=self.parameter;
@@ -581,6 +651,7 @@ static void MirrorLayoutLogSnapshot(void){
     MirrorLayoutValues[i]=value;[self updateControls];
     YTMirrorSearchState *s=self.state;
     if(s && s==MirrorSelectionState(s.settings) && s.hasFrame && s.list.superview){
+        if(i==MLFeedback){MirrorSelectionTuneStrength(s);return;}
         MirrorSearchPlace(s,s.list.superview,s.baseFrame);
         MirrorSelectionUpdateBar(s);
     }
@@ -594,6 +665,11 @@ static void MirrorLayoutLogSnapshot(void){
 - (void)reset:(UIButton *)sender{
     for(NSUInteger i=0;i<MLCount;i++)MirrorLayoutValues[i]=MirrorLayoutDefaults[i];
     [self apply:MirrorLayoutValues[self.parameter]];
+    YTMirrorSearchState *s=self.state;
+    if(s && s==MirrorSelectionState(s.settings) && s.hasFrame && s.list.superview){
+        if(self.parameter==MLFeedback){MirrorSearchPlace(s,s.list.superview,s.baseFrame);MirrorSelectionUpdateBar(s);}
+        else MirrorSelectionTuneStrength(s);
+    }
 }
 - (void)done:(UIButton *)sender{MirrorLayoutLogSnapshot();self.state.tuningPanel.hidden=YES;}
 - (UIButton *)button:(NSString *)title action:(SEL)action{
