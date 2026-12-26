@@ -16,7 +16,7 @@ static NSString *MirrorMenuProbeClass(id object) {
 }
 static void MirrorMenuProbeAppend(NSString *line) {
     if (!MirrorMenuProbeLog) MirrorMenuProbeLog = [NSMutableString stringWithString:
-        [NSString stringWithFormat:@"YTMirror 0.4.79-probe | %@ | iOS %@\n",
+        [NSString stringWithFormat:@"YTMirror 0.4.80-probe | %@ | iOS %@\n",
             [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],UIDevice.currentDevice.systemVersion]];
     if (MirrorMenuProbeLog.length + line.length + 128 > MirrorMenuProbeLimit) {
         static BOOL truncated;
@@ -244,6 +244,7 @@ static void MirrorMenuTestDescribeTargetSchemas(void);
 static void MirrorMenuSwitchInventory(void);
 static void MirrorMenuUpstreamArm(void);
 static void MirrorMenuDeepArm(void);
+static void MirrorMenuFinalSnapshot(UIView *dialog);
 static void MirrorMenuElementRouteInventory(void);
 static void MirrorMenuSwitchSnapshot(UIView *dialog);
 static void MirrorMenuProbeSnapshot(UIWindow *window) {
@@ -251,21 +252,7 @@ static void MirrorMenuProbeSnapshot(UIWindow *window) {
     MirrorMenuProbeSnapshots++;
     [MirrorMenuProbeObjects removeAllObjects];
     MirrorMenuProbeAppend([NSString stringWithFormat:@"\n===== SNAPSHOT %lu | window=%@ =====",(unsigned long)MirrorMenuProbeSnapshots,MirrorMenuProbeClass(window)]);
-    // Prioritize the exact previously observed classes before the general inventory budget.
-    for(NSString *name in @[@"YTActionSheetAction",@"YTDefaultSheetController",@"YTBottomSheetController",
-        @"YTElementsDefaultSheetController",@"YTMenuController",@"YTActionSheetDialogViewController",
-        @"YTMinimumWidthDialogView",@"GOODialogView",@"GOODialogViewAction",@"YTMenuItemElementsMDCButton",
-        @"YTMenuItemMDCButton",@"ELMView",@"ELMPBShowActionSheetCommand",@"ELMAnimatedVectorViewObjC",
-        @"ELMPBAnimatedSwitchState",@"ELMPBToggleButtonModel",@"YTIElementRenderer",@"YTIMenuServiceItemRenderer"]) {
-        Class cls=NSClassFromString(name);
-        if(cls) MirrorMenuProbeDescribeClass(cls);
-        else if(MirrorMenuProbeSnapshots==1) MirrorMenuProbeAppend([NSString stringWithFormat:@"CLASS absent %@",name]);
-    }
     MirrorMenuDeepArm();
-    MirrorMenuUpstreamArm();
-    MirrorMenuTestDescribeTargetSchemas();
-    MirrorMenuElementRouteInventory();
-    MirrorMenuSwitchInventory();
     UIWindow *captureWindow=window;
     UIView *dialog=MirrorMenuProbeFindDialog(window);
     if(!dialog) {
@@ -283,32 +270,24 @@ static void MirrorMenuProbeSnapshot(UIWindow *window) {
         MirrorMenuProbeTouches=0;MirrorMenuProbeActions=0;MirrorMenuProbeFactoryCalls=0;MirrorMenuProbeArmedWindow=window;MirrorMenuProbeUntil=CFAbsoluteTimeGetCurrent()+25;
         return;
     }
-    @try { MirrorMenuSwitchSnapshot(dialog); }
-    @catch (__unused NSException *error) { MirrorMenuProbeAppend(@"Switch-target snapshot interrupted"); }
-    @try { MirrorMenuProbeController(captureWindow.rootViewController,0); }
-    @catch (__unused NSException *error) { MirrorMenuProbeAppend(@"Controller inspection interrupted"); }
-    // Always attempt the visible tree even if a specific private model was unavailable.
-    @try { MirrorMenuProbeViewTree(captureWindow,dialog); }
-    @catch (__unused NSException *error) { MirrorMenuProbeAppend(@"View tree inspection interrupted"); }
-
+    MirrorMenuProbeArmedWindow=captureWindow;
+    MirrorMenuProbeUntil=CFAbsoluteTimeGetCurrent()+25;
+    @try{MirrorMenuFinalSnapshot(dialog);}@catch(__unused NSException *error){MirrorMenuProbeAppend(@"FINAL menu snapshot interrupted");}
     MirrorMenuProbeTouches=0; MirrorMenuProbeActions=0; MirrorMenuProbeFactoryCalls=0; MirrorMenuProbeArmedWindow=captureWindow; MirrorMenuProbeUntil=CFAbsoluteTimeGetCurrent()+25;
 }
 static BOOL MirrorMenuProbeArmed(void) {
     return MirrorMenuProbeUntil>CFAbsoluteTimeGetCurrent() && MirrorMenuProbeTouches<5;
 }
 static void MirrorMenuProbeObserveTouch(UIEvent *event) {
-    if (!MirrorMenuProbeArmed() || event.type!=UIEventTypeTouches || event.allTouches.count!=1) return;
+    if (!MirrorMenuProbeArmed() || event.type!=UIEventTypeTouches || event.allTouches.count!=1)return;
     UITouch *touch=event.allTouches.anyObject;
-    if (touch.phase!=UITouchPhaseEnded) return;
+    if(touch.phase!=UITouchPhaseEnded)return;
     MirrorMenuProbeTouches++;
-    [MirrorMenuProbeObjects removeAllObjects];
-    UIView *view=touch.view;
-    MirrorMenuProbeAppend([NSString stringWithFormat:@"TOUCH_END %lu point=%@",(unsigned long)MirrorMenuProbeTouches,NSStringFromCGPoint([touch locationInView:touch.window])]);
-    for (NSUInteger depth=0;view && depth<10;depth++,view=view.superview) {
-        MirrorMenuProbeAppend([NSString stringWithFormat:@"  %@ #%p%@ knownLabel=%@",MirrorMenuProbeClass(view),(__bridge void *)view,MirrorMenuProbeControl(view),MirrorMenuProbeKnownLabel(view)]);
-        for (UIGestureRecognizer *g in view.gestureRecognizers)
-            MirrorMenuProbeAppend([NSString stringWithFormat:@"    gesture %@ state=%ld",MirrorMenuProbeClass(g),(long)g.state]);
-        if (MirrorMenuProbeFocusedClass(view.class)) MirrorMenuProbeDescribeObject(view,0);
+    for(UIView *view=touch.view;view;view=view.superview){
+        NSString *name=MirrorMenuProbeClass(view);
+        if([@[@"YTMenuItemElementsMDCButton",@"YTMenuItemMDCButton"] containsObject:name]){
+            MirrorMenuProbeAppend([NSString stringWithFormat:@"FINAL USER TOUCH row=%@",name]);break;
+        }
     }
 }
 #include "NativePlayerMenuTest.inc"

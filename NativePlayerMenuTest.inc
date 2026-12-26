@@ -223,43 +223,16 @@ static BOOL MirrorMenuTestTraceActive(void) {
         MirrorMenuProbeUntil>CFAbsoluteTimeGetCurrent() && MirrorMenuProbeFactoryCalls<65;
 }
 static void MirrorMenuTestTraceResult(SEL selector,id renderer,id entry,id responder,id result) {
-    if(!MirrorMenuTestTraceActive()) return;
+    if(!MirrorMenuTestTraceActive())return;
     MirrorMenuProbeFactoryCalls++;
-    @try {
-        MirrorMenuUpstreamFactory(renderer,responder,selector);
-        MirrorMenuProbeAppend([NSString stringWithFormat:@"FACTORY %@ renderer=%@ #%p entry=%@ responder=%@ result=%@",
-            NSStringFromSelector(selector),MirrorMenuProbeClass(renderer),(__bridge void *)renderer,MirrorMenuProbeClass(entry),
-            MirrorMenuProbeClass(responder),MirrorMenuProbeClass(result)]);
-        if([renderer isKindOfClass:NSArray.class]) {
-            if([result isKindOfClass:NSArray.class]) {
-                MirrorMenuProbeAppend([NSString stringWithFormat:@"  FACTORY array renderers=%lu actions=%lu",(unsigned long)[renderer count],(unsigned long)[result count]]);
-                NSUInteger index=0;
-                for(id item in (NSArray *)result) {
-                    if(index>=16) break;
-                    id button=MirrorMenuTestRead(item,"_button");
-                    MirrorMenuProbeAppend([NSString stringWithFormat:@"    action[%lu] %@ button=%@ #%p",(unsigned long)index++,MirrorMenuProbeClass(item),MirrorMenuProbeClass(button),(__bridge void *)button]);
-                }
-            }
-            NSUInteger n=0;
-            for(id item in (NSArray *)renderer) {
-                if(n++>=16) break;
-                MirrorMenuProbeAppend([NSString stringWithFormat:@"  renderer item %@ ",MirrorMenuProbeClass(item)]);
-                MirrorMenuProbeDescribeClass([item class]);
-                MirrorMenuElementRouteWrapper(item,n-1);
-            }
-        } else if(renderer) {
-            MirrorMenuProbeDescribeClass([renderer class]);
-            MirrorMenuProbeDescribeObject(renderer,0);
-            MirrorMenuTestDescribeRenderer(renderer);
+    @try{
+        if([MirrorMenuProbeClass(result) isEqualToString:@"YTActionSheetAction"])
+            MirrorMenuFinalInspectAction(result,responder);
+        else if([result isKindOfClass:NSArray.class]){
+            NSUInteger inspected=0;
+            for(id action in (NSArray *)result){if(inspected++>=16)break;MirrorMenuFinalInspectAction(action,responder);}
         }
-        if([MirrorMenuProbeClass(result) isEqualToString:@"YTActionSheetAction"]) {
-            id button=MirrorMenuTestRead(result,"_button");
-            MirrorMenuProbeAppend([NSString stringWithFormat:@"  FACTORY button=%@ #%p",MirrorMenuProbeClass(button),(__bridge void *)button]);
-            MirrorMenuTestInspectHandler(MirrorMenuTestRead(result,"_handler"));
-            if([@[@"YTMainAppVideoPlayerOverlayViewController",@"YTELMView"] containsObject:MirrorMenuProbeClass(responder)])
-                MirrorMenuSwitchInspectAction(result,[NSString stringWithFormat:@"native action factory renderer=%@",MirrorMenuUpstreamRendererAlias(renderer)]);
-        }
-    } @catch(__unused NSException *error) {MirrorMenuProbeAppend(@"Factory inspection interrupted");}
+    }@catch(__unused NSException *error){MirrorMenuProbeAppend(@"FINAL factory context observation interrupted");}
 }
 static void MirrorMenuTestInstallFactoryTrace(void) {
     Class overlay=NSClassFromString(@"YTMainAppControlsOverlayView");

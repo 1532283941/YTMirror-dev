@@ -1,11 +1,11 @@
-# Player menu focused probe (0.4.79-probe)
+# Final Elements service probe (0.4.80-probe)
 
-Development only. Original mirror/memory and test UIKit switch unchanged. No local Store is created or mutated. All new observers only forward the original native calls and log class names, session aliases, lengths and presence flags. C++ command pointers are never read or retained.
+Development only. Live YTELMContextImpl service getters and actual concrete resolver/dispatcher/backing classes are the sole new target. A bounded explicit read of known context getters may cause their usual lazy initialization. Services are observed using exact runtime object ABI checks; non-object/C++ signatures are metadata only. No private template/model construction, synthesized command or Store mutation. Original tested UIKit row and real mirror/memory code are unchanged.
 
-1. Normal video: two-finger long press BEFORE opening gear; open gear > More within 25 seconds and two-finger long press again.
-2. Tap native Loop video switch, reopen gear > More promptly and capture again. Restore Loop to original state, reopen and capture again if convenient.
-3. Optional: arm before gear, tap Playback speed and dismiss without changing it.
-4. Shorts: arm before menu, open and capture it, tap Description and dismiss.
-5. Settings > Mirror Memory > two-finger double-tap search box to share log. No History visit.
+1. Normal video: two-finger long press BEFORE opening gear. Open gear > More within 25 seconds, two-finger long press on More menu.
+2. Toggle the original Loop video item; reopen gear > More and capture promptly. Restore original Loop preference and capture once more.
+3. Arm before gear and tap Playback speed. Dismiss the submenu without changing speed.
+4. Shorts: arm before opening menu, open and capture it, tap Description and dismiss.
+5. Settings > Mirror Memory > two-finger double-tap search box to export TXT. No History visit.
 
-FOCUS LIVE STORE/BACKING: actual Store and backing classes. FOCUS STORE READ/subscribe/unsubscribe: matching player materialization/state/tap scope or known menu Store + known key. FOCUS GENERATION/CONTEXT: native materialization entry points and actual context types. FOCUS COMMAND/RESOLVE: synchronous scoped original command forwarding, not command contents. DEEP STORE CALL/NOTIFY remain for correlation. Separate caps; no repeating scan. Absence of an event does not establish absence of use, particularly if it is asynchronous/off-main or uses a different method.
+FINAL DECLARATION/DEEP CLASS/PROTOCOL: runtime service interface metadata. FINAL CONTEXT GET: host-call or explicit-read, distinguished. FINAL SERVICE/BACKING: live identities without raw addresses or contents. FINAL CALL: scoped native calls or separate known-service-window observations. The latter may include unrelated work and is not evidence of causality. Missing calls do not establish absence. No polling. All native Store writes and independent construction are deferred.

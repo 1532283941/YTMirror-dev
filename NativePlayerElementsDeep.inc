@@ -235,17 +235,12 @@ static void MirrorMenuDeepTouchEnd(BOOL entered) {
     if(entered && MirrorMenuDeepTapDepth)MirrorMenuDeepTapDepth--;
 }
 #include "NativePlayerElementsFocused.inc"
+#include "NativePlayerElementsFinal.inc"
 static void MirrorMenuDeepArm(void) {
     memset(MirrorMenuDeepEvents,0,sizeof(MirrorMenuDeepEvents));
-    if(MirrorMenuDeepClasses){MirrorMenuFocusArm();return;}
-    MirrorMenuDeepClasses=[NSMutableSet set];MirrorMenuDeepProtocols=[NSMutableSet set];MirrorMenuDeepHooks=[NSMutableSet set];MirrorMenuDeepStores=[NSMutableSet set];
-    MirrorMenuDeepComponents=[NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory|NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
-    MirrorMenuFocusArm();
-    for(NSString *name in @[@"YTELMStoreImpl",@"ELMComponent",@"ELMNodeController",@"ELMNodeFactory",@"ELMTouchCommandPropertiesHandler",@"ELMCommandContext",@"ELMCommandResolverProxy",@"ELMPBShowActionSheetCommand",@"ELMPBUpdateActionSheetCommand",@"YTIElementRenderer",@"YTIElementRendererCompatibilityOptions"]){
-        Class cls=NSClassFromString(name);
-        if(cls)MirrorMenuDeepInventory(cls);else MirrorMenuProbeAppend([@"DEEP absent " stringByAppendingString:name]);
+    if(!MirrorMenuDeepClasses){
+        MirrorMenuDeepClasses=[NSMutableSet set];MirrorMenuDeepProtocols=[NSMutableSet set];MirrorMenuDeepHooks=[NSMutableSet set];MirrorMenuDeepStores=[NSMutableSet set];
+        MirrorMenuDeepComponents=[NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory|NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
     }
-    MirrorMenuDeepProtocol(objc_getProtocol("ELMStore"),0);
-    MirrorMenuDeepStoreHooks(NSClassFromString(@"YTELMStoreImpl"));
-    MirrorMenuDeepInstallComponent();MirrorMenuDeepInstallTap(); // Node factory already verified in 0.4.78.
+    MirrorMenuFinalArm();
 }

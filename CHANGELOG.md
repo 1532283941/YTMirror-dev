@@ -1,4 +1,8 @@
 # Changelog
+## 0.4.80-probe
+
+- Final focused Elements probe: inspect live context template resolver, dispatcher, Store and concrete backing store; observe only ABI-checked original object-argument service methods. Distinguish explicit read-only getter observations and synchronous player-dispatch from other known-service observations. Stop previous broad probe traces. Keep working UIKit test row and real mirror/memory functionality unchanged. No template payload creation, command execution, or Store mutation.
+
 ## 0.4.79-probe
 
 - Focus manually armed diagnostics on actual Store backing, reads and subscription dispatch, existing materialization context, and native command forwarding. Do not dereference C++ command pointers or mutate native Store data. Drop the already validated node factory event trace; preserve tested UIKit control, real mirror and memory behavior. Independent Store mutation deferred until ownership and construction are established.
